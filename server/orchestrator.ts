@@ -10,6 +10,7 @@ import { startGrowth } from './growth.ts';
 import { startHandoff } from './handoff.ts';
 import { cardFinished, startStraySweep } from './strays.ts';
 import { cardLeftApps, startDevApps } from './devapps.ts';
+import { diskFull, startDiskSweep } from './disk.ts';
 
 /**
  * Starts queued cards whose dependencies are done, up to the concurrency cap.
@@ -22,6 +23,8 @@ export function tick() {
   const wait = nextResume();
   clearTimeout(resumeTimer);
   if (wait > 0) resumeTimer = setTimeout(tick, wait + 1000);
+  // A full disk starts nothing: a native build in a new worktree would only fail halfway.
+  if (diskFull()) return;
   const all = listSubtasks();
   const done = new Set(all.filter((s) => s.status === 'done').map((s) => s.id));
   for (const s of all) {
@@ -72,6 +75,7 @@ export function startScheduler() {
   startHandoff();
   startDevApps();
   startStraySweep();
+  startDiskSweep(tick);
   bus.on((m) => {
     if (m.type === 'subtask' && m.subtask.status !== 'running') tick();
     if (m.type === 'subtask') {

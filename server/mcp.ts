@@ -69,8 +69,8 @@ export function takeReport(subtaskId: number): Report | undefined {
 
 // ---------------------------------------------------------------- locks
 
-/** Things only one agent can use at a time: a simulator, an emulator, the Windows PC. */
-export const RESOURCES = ['ios-simulator', 'android-emulator', 'windows-pc', 'parallels-vm', 'metro-8081'] as const;
+/** Things only one agent can use at a time: a native build (disk and CPU), a simulator, an emulator, the Windows PC. */
+export const RESOURCES = ['native-build', 'ios-simulator', 'android-emulator', 'windows-pc', 'parallels-vm', 'metro-8081'] as const;
 const locks = new Map<string, number>();
 
 /** VMs a card woke: they go back to sleep when the card lets go. */

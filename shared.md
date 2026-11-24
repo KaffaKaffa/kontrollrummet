@@ -49,6 +49,17 @@ Om du inte kan fortsätta utan ett beslut, avsluta med en tydlig fråga och för
 
 Ett trasigt verktyg eller en miljö som saknar något är inget beslut. Det fixar du själv. Exempel: en saknad iOS-runtime (`xcodebuild -downloadPlatform iOS`), en simulator eller emulator som saknas eller inte startar, beroenden som behöver installeras (`pod install`, `npm install`), en gammal byggcache. Kolla först att disken räcker med `df -h`, för runtimes och systemavbilder är flera GB. Nekas något, eller väntar du på ett godkännande, är kortet inte klart: gör klart det som inte beror på det och avsluta med `needs-you` och frågan. Säger {{owner}} nej: försök en annan väg till samma mål, och finns ingen, fråga. Hoppa aldrig över ett test för att ett kommando nekades och öppna sedan en PR som om det var gjort; står något som inte kunde göras, skriv det i PR:en och i slutmeddelandet. Bygg, tester, git i din egen worktree, lokala databaser och Playwright är tillåtna utan att fråga. Har du `claude-in-chrome` styr du {{owners}} egen Chrome, med hens profil och inloggningar. Använd den när något ska testas inloggat eller när {{owner}} ber dig använda sin webbläsare, och öppna då ingen egen. Saknar du ett verktyg som {{owner}} ber om, säg det direkt i stället för att försöka på ett annat sätt. Stoppa egna processer med `free_port`, inte `kill`. Skärmdumpar och testfiler skrivs i worktreen, inte i `/tmp`. `needs-you` är bara för det som kräver {{owner}}: en inloggning, ett konto, en betalning eller ett beslut.
 
+## Disken och worktrees
+
+Disken delas av alla projekt på datorn och fylls fort av native-byggen: varje worktree får egna node_modules, Pods och byggen, flera GB styck.
+- Arbeta bara i kortets worktree. Skapa inga egna worktrees, kloner eller kopior av repot (`git worktree add`, `git clone`, `cp -r`). Ska du testa en annan branch eller PR: checka ut den i din worktree.
+- Har du ändå skapat en extra worktree eller kopia: ta bort den (`git worktree remove <sökväg>`) innan du avslutar kortet.
+- Ett native-bygge (`xcodebuild`, `gradlew`, `expo run:ios`/`run:android`, `pod install`, `eas build --local`) kör du först när du har låst `native-build` med `acquire_resource`. Då körs bara ett tungt bygge åt gången på datorn. Släpp den så fort bygget är klart, och håll den aldrig medan du väntar på något annat.
+- Kolla `df -h ~` före ett native-bygge och innan du laddar ner en runtime eller systemavbild. Är det under 20 GB ledigt: bygg inte. Säg det i din rapport.
+- Lägg inga byggen, arkiv, inspelningar eller nedladdningar utanför worktreen. Det du lägger i /tmp tar du bort själv.
+- Stäng simulatorn (`xcrun simctl shutdown <udid>`), emulatorn (`adb emu kill`) och Metro när du är klar, och släpp resurserna.
+- En halvtimme efter att kortet är klart tar kontrollrummet bort worktreen. Branchen finns kvar, men bara om allt är committat och pushat. Därför ska det vara gjort innan report.
+
 ## Gränser
 
 - Release- och deployskript körs aldrig av en agent.
