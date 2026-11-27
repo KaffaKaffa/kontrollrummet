@@ -4679,6 +4679,93 @@ button.link-chip {
   margin: 0 auto;
 }
 
+/* The numbers on the left, the economist's conversation beside them. */
+.eco-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(calc(var(--space-160) * 2.2), calc(var(--space-160) * 2.8));
+  gap: var(--space-24);
+  align-items: start;
+}
+
+.eco-layout > .economy {
+  width: 100%;
+  min-width: 0;
+}
+
+.eco-panel {
+  position: sticky;
+  top: calc(var(--topbar-height, var(--layout-topbar-height)) + var(--space-16));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+  height: calc(100dvh - var(--topbar-height, var(--layout-topbar-height)) - var(--space-32));
+  overflow: hidden;
+  padding: var(--space-16);
+  border: 1px solid var(--color-line-default);
+  border-radius: var(--radius-24);
+  background: var(--color-surface-1);
+}
+
+.eco-panel-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+
+.eco-panel-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+}
+
+.eco-panel-pick {
+  flex: none;
+}
+
+.eco-panel-pick select {
+  min-width: 0;
+  flex: 1;
+}
+
+.eco-panel .detail {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 0;
+  box-shadow: none;
+  padding: 0;
+}
+
+.eco-panel .detail-head {
+  flex: none;
+}
+
+.eco-panel .detail-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.eco-panel .brief[open] > p {
+  max-height: calc(var(--space-160) * 1.2);
+  overflow: auto;
+}
+
+.eco-panel .log {
+  flex: 1;
+  min-height: var(--space-160);
+  height: auto;
+}
+
+@media (max-width: 1100px) {
+  .eco-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .eco-panel {
+    position: static;
+    height: 85dvh;
+  }
+}
+
 .dark .economy {
   --eco-1: #3987e5;
   --eco-2: #d95926;
@@ -4702,26 +4789,6 @@ button.link-chip {
   min-width: 0;
 }
 
-.eco-answer {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-8);
-  padding-top: var(--space-12);
-  border-top: 1px solid var(--color-line-default);
-}
-.eco-answer:first-of-type {
-  padding-top: 0;
-  border-top: 0;
-}
-.eco-answer > header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-12);
-}
-.eco-answer > .btn {
-  align-self: flex-start;
-}
 .eco-card h3 {
   font-family: var(--font-display);
   font-size: var(--text-title-sm-size);
@@ -4742,6 +4809,11 @@ button.link-chip {
 }
 
 .eco-ideas .btn {
+  justify-content: flex-start;
+  padding: var(--space-12) var(--space-16);
+  border: 1px solid var(--color-line-default);
+  border-radius: var(--radius-12);
+  font-weight: 400;
   text-align: left;
   white-space: normal;
 }

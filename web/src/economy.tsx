@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { post, type Subtask, type Team } from './api.ts';
+import { post, type Board, type Role, type Subtask, type Team } from './api.ts';
 import { Markdown } from './markdown.tsx';
-import { StatusBadge } from './ui.tsx';
+import { Avatar, CardDetail, Composer } from './ui.tsx';
 
 // Mirrors EconomyView in server/economy.ts.
 interface Source {
@@ -88,7 +88,7 @@ const IDEAS = [
   'Föreslå en månadsbudget utifrån de senaste månaderna.',
 ];
 
-export function Economy({ team, cards }: { team: Team; cards: Subtask[] }) {
+export function Economy({ team, board, loadEvents }: { team: Team; board: EconomyBoard; loadEvents: (id: number) => Promise<void> }) {
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
@@ -107,6 +107,7 @@ export function Economy({ team, cards }: { team: Team; cards: Subtask[] }) {
     return () => clearInterval(t);
   }, [load]);
 
+  const [picked, setPicked] = useState<number | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = async () => {
     setRefreshing(true);
@@ -128,6 +129,7 @@ export function Economy({ team, cards }: { team: Team; cards: Subtask[] }) {
   const change = c.lastMonthCost > 0 ? ((c.forecast - c.lastMonthCost) / c.lastMonthCost) * 100 : null;
 
   return (
+    <div className="eco-layout">
     <div className="economy">
       <header className="releases-head">
         <div>
@@ -141,10 +143,9 @@ export function Economy({ team, cards }: { team: Team; cards: Subtask[] }) {
         )}
       </header>
 
-      <Ask team={team} economist={view.economist} empty={!view.sources.length && !hasData} />
-      {view.economist && <Answers team={team} economist={view.economist} cards={cards} />}
 
       {error && <p className="settings-note">{error}</p>}
+      {view.economist && !view.sources.length && !hasData && <Start team={team} economist={view.economist} pick={setPicked} />}
 
       {hasData && (
         <div className="eco-tiles">
@@ -168,101 +169,129 @@ export function Economy({ team, cards }: { team: Team; cards: Subtask[] }) {
       {view.sources.length > 0 && <Sources sources={view.sources} />}
       {view.recent.length > 0 && <Recent rows={view.recent} />}
     </div>
+    <Panel team={team} economist={view.economist} board={board} loadEvents={loadEvents} picked={picked} pick={setPicked} />
+    </div>
   );
 }
 
-// ---------------------------------------------------------------- asking the economist
+// ---------------------------------------------------------------- the economist, beside the numbers
 
-function Ask({ team, economist, empty }: { team: Team; economist: View['economist']; empty: boolean }) {
-  const [text, setText] = useState('');
-  const [state, setState] = useState<{ busy: boolean; sent: boolean; error: string | null }>({ busy: false, sent: false, error: null });
+/** What the page needs of the board: the economist's cards and their conversations, live. */
+export type EconomyBoard = Pick<Board, 'subtasks' | 'events' | 'generation' | 'owner'> & { roles: Role[] };
+
+/**
+ * The economist's side panel: ask something new, pick one of its recent cards,
+ * and follow and answer the card's conversation without leaving the numbers.
+ */
+function Panel({
+  team,
+  economist,
+  board,
+  loadEvents,
+  picked,
+  pick,
+}: {
+  team: Team;
+  economist: View['economist'];
+  board: EconomyBoard;
+  loadEvents: (id: number) => Promise<void>;
+  picked: number | null;
+  pick: (id: number) => void;
+}) {
+  const role = economist ? board.roles.find((r) => r.id === economist.id) : undefined;
+  const mine = economist
+    ? board.subtasks.filter((s) => s.team === team.id && s.agent === economist.id && s.parentId === null).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    : [];
+  // Without a pick: what waits for the owner first, then what runs, then the latest.
+  const open =
+    mine.find((s) => s.id === picked) ??
+    (picked === null ? (mine.find((s) => s.status === 'needs-you') ?? mine.find((s) => s.status === 'running' || s.status === 'queued') ?? mine[0]) : undefined);
   if (!economist) {
-    return <p className="settings-note">Teamet har ingen ekonom. Stäng av och slå på fliken igen under Inställningar så läggs en till.</p>;
+    return (
+      <aside className="eco-panel">
+        <p className="settings-note">Teamet har ingen ekonom. Stäng av och slå på fliken igen under Inställningar så läggs en till.</p>
+      </aside>
+    );
   }
-  const send = async () => {
-    if (!text.trim()) return;
-    setState({ busy: true, sent: false, error: null });
+  return (
+    <aside className="eco-panel" aria-label={`${economist.name}, ekonomen`}>
+      <div className="eco-panel-head">
+        <Avatar team={team.id} role={role} size="sm" />
+        <h3>Be {economist.name}</h3>
+      </div>
+      <Composer
+        draftKey={`economy:${team.id}`}
+        rows={2}
+        placeholder="En ny fråga, t.ex. en manuell betalning på 2 400 kr kom in i dag"
+        submitLabel="Ny fråga"
+        onSubmit={async (text) => {
+          const r = (await ask(team, economist, text)) as { subtask: Subtask };
+          pick(r.subtask.id);
+        }}
+      />
+      {mine.length > 0 && (
+        <label className="select eco-panel-pick">
+          <span>Kort</span>
+          <select value={open?.id ?? ''} onChange={(e) => pick(Number(e.target.value))}>
+            {mine.slice(0, 20).map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.status === 'needs-you' ? '● ' : ''}#{s.id} {s.brief.split('\n')[0].slice(0, 60)}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {open ? (
+        <CardDetail
+          key={open.id}
+          subtask={open}
+          role={role}
+          team={team.id}
+          events={board.events[open.id] ?? []}
+          loadEvents={loadEvents}
+          generation={board.generation}
+          all={board.subtasks}
+          owner={board.owner}
+        />
+      ) : (
+        <p className="settings-muted">Svaren och samtalet med {economist.name} syns här.</p>
+      )}
+    </aside>
+  );
+}
+
+const ask = (team: Team, economist: NonNullable<View['economist']>, text: string) => post('/api/tasks', { team: team.id, text: text.trim(), agent: economist.id });
+
+/** The empty tab: what the economist can set up, one click away. */
+function Start({ team, economist, pick }: { team: Team; economist: NonNullable<View['economist']>; pick: (id: number) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async (idea: string) => {
+    setBusy(true);
+    setError(null);
     try {
-      await post('/api/tasks', { team: team.id, text: text.trim(), agent: economist.id });
-      setText('');
-      setState({ busy: false, sent: true, error: null });
+      const r = (await ask(team, economist, idea)) as { subtask: Subtask };
+      pick(r.subtask.id);
     } catch (err) {
-      setState({ busy: false, sent: false, error: (err as Error).message });
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
     }
   };
   return (
-    <section className="eco-card eco-ask">
-      <h3>Be {economist.name}</h3>
-      {empty && (
-        <p className="settings-note">
-          Här står inget än. {economist.name} ställer in allt: var kostnader och intäkter hämtas, budgetar, planer och rapporter. Skriv vad du vill ha, eller börja med något av förslagen.
-        </p>
-      )}
-      <textarea
-        className="prompt"
-        rows={3}
-        value={text}
-        placeholder="T.ex. en manuell betalning på 2 400 kr kom in i dag, eller: vad händer med kostnaderna om vi får tio gånger fler användare?"
-        onChange={(e) => {
-          setText(e.target.value);
-          setState((s) => ({ ...s, sent: false }));
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) void send();
-        }}
-      />
-      <div className="row">
-        <button type="button" className="btn btn-primary" disabled={state.busy || !text.trim()} onClick={() => void send()}>
-          Skicka
-        </button>
-        {state.sent && <span className="saved">Skickat. Svaret kommer här under och i inkorgen.</span>}
-        {state.error && <span className="composer-error">{state.error}</span>}
+    <section className="eco-card">
+      <h3>Kom igång</h3>
+      <p className="settings-note">
+        Här står inget än. {economist.name} ställer in allt: var kostnader och intäkter hämtas, budgetar, planer och rapporter. Skriv i panelen vad du vill ha, eller ge {economist.name} något av det här.
+      </p>
+      <div className="eco-ideas">
+        {IDEAS.map((idea) => (
+          <button key={idea} type="button" className="btn btn-quiet" disabled={busy} onClick={() => void go(idea)}>
+            {idea}
+          </button>
+        ))}
       </div>
-      {empty && (
-        <div className="eco-ideas">
-          {IDEAS.map((idea) => (
-            <button key={idea} type="button" className="btn btn-quiet" onClick={() => setText(idea)}>
-              {idea}
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/**
- * The economist's latest cards, with its answer: the reconciliation the owner
- * gets back, also after the card is done and gone from the inbox.
- */
-function Answers({ team, economist, cards }: { team: Team; economist: NonNullable<View['economist']>; cards: Subtask[] }) {
-  const mine = cards
-    .filter((s) => s.team === team.id && s.agent === economist.id && s.parentId === null)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-    .slice(0, 6);
-  if (!mine.length) return null;
-  return (
-    <section className="eco-card eco-answers">
-      <h3>Från {economist.name}</h3>
-      {mine.map((s) => {
-        const answer = s.status === 'needs-you' ? s.ask?.question : s.summary;
-        return (
-          <article key={s.id} className={`eco-answer ${s.status === 'needs-you' ? 'is-waiting' : ''}`}>
-            <header>
-              <a href={`#/${team.id}/office/card/${s.id}`}>
-                #{s.id} {s.brief.split('\n')[0].slice(0, 100)}
-              </a>
-              <StatusBadge status={s.status} />
-            </header>
-            {answer ? <Markdown source={answer} /> : <p className="settings-muted">{s.status === 'running' || s.status === 'queued' ? 'Arbetar …' : 'Inget svar skrivet.'}</p>}
-            {s.status === 'needs-you' && (
-              <a className="btn btn-quiet" href={`#/${team.id}/office/card/${s.id}`}>
-                Svara
-              </a>
-            )}
-          </article>
-        );
-      })}
+      {error && <p className="composer-error">{error}</p>}
     </section>
   );
 }
