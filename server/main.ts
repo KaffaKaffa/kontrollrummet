@@ -127,6 +127,7 @@ import {
 import { delegateReview, planAction, submitTask, type PlanAction } from './actions.ts';
 import { handleDesk } from './desk.ts';
 import { getReleases } from './releases.ts';
+import { economyEnabled, economyView, runSources, setEnabled } from './economy.ts';
 import { deployProd, deployTest, listJobs, prodPreview, releaseApproved } from './deploy.ts';
 import { checkPrNow, closerLookNow, ownerWroteTo, ownPrs } from './watch.ts';
 import { figmaTitle } from './figma.ts';
@@ -200,6 +201,7 @@ function state() {
       mcpServers: availableServers(t).map(({ id, label, note, source, auth, suggestWhen }) => ({ id, label, note, source: sourceLabel(source), auth, suggestWhen })),
       teamPrompt: t.teamPrompt,
       hasReleases: Boolean(t.releases?.apps.length),
+      economy: economyEnabled(t.id),
       people: t.people,
       roles: t.roles,
     })),
@@ -425,6 +427,29 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
         if (action === 'hold') await ownerHold(teamId, appId, body.held === true);
         if (action === 'answer') await ownerAnswer(teamId, appId, body.keep === true);
         return json(res, 200, {});
+      }
+    } catch (err) {
+      throw new HttpError(409, (err as Error).message);
+    }
+  }
+
+  const eco = /^\/api\/teams\/([\w-]+)\/economy(\/refresh)?$/.exec(path);
+  if (eco) {
+    const [, teamId, refresh] = eco;
+    if (!getTeam(teamId)) throw new HttpError(404, 'teamet finns inte');
+    try {
+      if (req.method === 'GET' && !refresh) return json(res, 200, economyView(teamId));
+      if (req.method === 'PUT' && !refresh) {
+        const body = await readJson(req);
+        const out = setEnabled(teamId, body.enabled === true);
+        bus.emit({ type: 'teams' });
+        return json(res, 200, out);
+      }
+      if (req.method === 'POST' && refresh) {
+        void runSources(teamId)
+          .catch((err) => console.warn(`[economy] ${(err as Error).message}`))
+          .finally(() => bus.emit({ type: 'teams' }));
+        return json(res, 202, {});
       }
     } catch (err) {
       throw new HttpError(409, (err as Error).message);

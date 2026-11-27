@@ -626,3 +626,122 @@ export function listConvEvents(conversationId: number, afterId = 0): ConvEvent[]
     db.prepare('SELECT * FROM conv_events WHERE conversation_id = ? AND id > ? ORDER BY id').all(conversationId, afterId) as Row[]
   ).map(toConvEvent);
 }
+
+// ---------------------------------------------------------------- economy
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS ledger (
+    team TEXT NOT NULL,
+    source TEXT NOT NULL,
+    key TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    date TEXT NOT NULL,
+    category TEXT NOT NULL,
+    item TEXT NOT NULL,
+    plan TEXT,
+    amount REAL NOT NULL,
+    currency TEXT NOT NULL,
+    amount_sek REAL NOT NULL,
+    note TEXT,
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
+    PRIMARY KEY (team, source, key)
+  );
+  CREATE INDEX IF NOT EXISTS ledger_team_date ON ledger (team, date);
+  CREATE TABLE IF NOT EXISTS metrics (
+    team TEXT NOT NULL,
+    source TEXT NOT NULL,
+    name TEXT NOT NULL,
+    date TEXT NOT NULL,
+    value REAL NOT NULL,
+    PRIMARY KEY (team, source, name, date)
+  );
+`);
+
+export interface LedgerRow {
+  source: string;
+  key: string;
+  kind: 'cost' | 'revenue';
+  /** YYYY-MM-DD for a day's cost, YYYY-MM for a month billed at once. */
+  date: string;
+  category: string;
+  item: string;
+  plan: string | null;
+  amount: number;
+  currency: string;
+  amountSek: number;
+  note: string | null;
+  updatedAt: string;
+}
+
+export interface MetricRow {
+  source: string;
+  name: string;
+  date: string;
+  value: number;
+}
+
+export function upsertLedger(team: string, rows: Omit<LedgerRow, 'updatedAt'>[]) {
+  const stmt = db.prepare(`
+    INSERT INTO ledger (team, source, key, kind, date, category, item, plan, amount, currency, amount_sek, note)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT (team, source, key) DO UPDATE SET kind = excluded.kind, date = excluded.date, category = excluded.category,
+      item = excluded.item, plan = excluded.plan, amount = excluded.amount, currency = excluded.currency,
+      amount_sek = excluded.amount_sek, note = excluded.note, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')`);
+  db.exec('BEGIN');
+  try {
+    for (const r of rows) stmt.run(team, r.source, r.key, r.kind, r.date, r.category, r.item, r.plan, r.amount, r.currency, r.amountSek, r.note);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+}
+
+export function deleteLedger(team: string, source: string, keys: string[] | 'all'): number {
+  if (keys === 'all') return Number(db.prepare('DELETE FROM ledger WHERE team = ? AND source = ?').run(team, source).changes);
+  let n = 0;
+  for (const k of keys) n += Number(db.prepare('DELETE FROM ledger WHERE team = ? AND source = ? AND key = ?').run(team, source, k).changes);
+  return n;
+}
+
+/** Rows from the given month (YYYY-MM) on, both day and month rows. */
+export function listLedger(team: string, fromMonth: string): LedgerRow[] {
+  return (
+    db.prepare('SELECT * FROM ledger WHERE team = ? AND substr(date, 1, 7) >= ? ORDER BY date, source, key').all(team, fromMonth) as Record<string, any>[]
+  ).map((r) => ({
+    source: r.source,
+    key: r.key,
+    kind: r.kind,
+    date: r.date,
+    category: r.category,
+    item: r.item,
+    plan: r.plan,
+    amount: r.amount,
+    currency: r.currency,
+    amountSek: r.amount_sek,
+    note: r.note,
+    updatedAt: r.updated_at,
+  }));
+}
+
+export function upsertMetrics(team: string, rows: MetricRow[]) {
+  const stmt = db.prepare(
+    'INSERT INTO metrics (team, source, name, date, value) VALUES (?, ?, ?, ?, ?) ON CONFLICT (team, source, name, date) DO UPDATE SET value = excluded.value',
+  );
+  for (const r of rows) stmt.run(team, r.source, r.name, r.date, r.value);
+}
+
+/** Each metric's latest value, and the one a month before it when there is one. */
+export function latestMetrics(team: string): (MetricRow & { previous: number | null })[] {
+  const rows = db.prepare('SELECT source, name, date, value FROM metrics WHERE team = ? ORDER BY name, date').all(team) as unknown as MetricRow[];
+  const by = new Map<string, MetricRow[]>();
+  for (const r of rows) by.set(r.name, [...(by.get(r.name) ?? []), r]);
+  return [...by.values()].map((list) => {
+    const last = list[list.length - 1];
+    const monthAgo = new Date(`${last.date.length === 7 ? `${last.date}-01` : last.date}T00:00:00`);
+    monthAgo.setMonth(monthAgo.getMonth() - 1);
+    const cut = monthAgo.toISOString().slice(0, 10);
+    const prev = [...list].reverse().find((r) => (r.date.length === 7 ? `${r.date}-01` : r.date) <= cut);
+    return { ...last, previous: prev?.value ?? null };
+  });
+}

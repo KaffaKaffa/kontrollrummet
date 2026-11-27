@@ -28,6 +28,7 @@ import { freePort } from './strays.ts';
 import { doneWithApp, onTellCard, useApp } from './devapps.ts';
 import { appendNote, findRole, getTeam, repoFor, who, whoIn, type Role, type RoleKind, type Team } from './roles.ts';
 import { sleepVm, vmFor, wakeVm } from './vms.ts';
+import { configure, economyEnabled, economyView, isEconomist, record, runSources, saveReport } from './economy.ts';
 import { suggestInfra } from './infra.ts';
 
 /**
@@ -308,6 +309,8 @@ interface Tool {
   name: string;
   description: string;
   kinds: RoleKind[] | 'all';
+  /** Narrows it further to roles that pass, such as the economist. */
+  only?: (role: Role, team: Team) => boolean;
   inputSchema: Record<string, unknown>;
   run: (args: Record<string, any>, ctx: Ctx) => Promise<string> | string;
 }
@@ -979,16 +982,16 @@ const TOOLS: Tool[] = [
   },
 ];
 
-export function toolsFor(kind: RoleKind): Tool[] {
-  return TOOLS.filter((t) => t.kinds === 'all' || t.kinds.includes(kind));
+export function toolsFor(role: Role, team: Team): Tool[] {
+  return TOOLS.filter((t) => (t.kinds === 'all' || t.kinds.includes(role.kind)) && (!t.only || t.only(role, team)));
 }
 
 /**
  * What a role can do here, for its system prompt: one line per tool. The full
  * description comes with the tool itself, so it is not paid for twice.
  */
-export function toolGuide(kind: RoleKind): string {
-  return toolsFor(kind)
+export function toolGuide(role: Role, team: Team): string {
+  return toolsFor(role, team)
     .filter((t) => t.name !== 'approve')
     .map((t) => `- \`mcp__control-room__${t.name}\`: ${t.description.split(/(?<=\.)\s/)[0]}`)
     .join('\n');
@@ -1004,7 +1007,7 @@ interface RpcRequest {
 }
 
 async function handle(msg: RpcRequest, ctx: Ctx): Promise<unknown | undefined> {
-  const tools = toolsFor(ctx.role.kind);
+  const tools = toolsFor(ctx.role, ctx.team);
   switch (msg.method) {
     case 'initialize':
       return {
@@ -1079,3 +1082,111 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, body:
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(Array.isArray(body) ? out : out[0]));
 }
+
+// ---------------------------------------------------------------- the economy tab
+
+const economist = (role: Role, team: Team) => isEconomist(role) && economyEnabled(team.id);
+
+const ECONOMY_TOOLS: Tool[] = [
+  {
+    name: 'economy_read',
+    kinds: 'all',
+    only: economist,
+    description:
+      'Läs projektets ekonomi: inställningen (källor, budgetar, planer, anteckningar), summor per månad och kategori för de senaste 12 månaderna, månadens prognos, budgetläget, planernas marginal, mått, källornas status och de senaste posterna. Ange months för rader per post (bara de månaderna).',
+    inputSchema: {
+      type: 'object',
+      properties: { rows: { type: 'boolean', description: 'Ta med de senaste posterna rad för rad.' }, scripts: { type: 'boolean', description: 'Ta med källornas skript.' } },
+    },
+    run: (a, ctx) => {
+      const v = economyView(ctx.team.id);
+      const out = {
+        ...v,
+        sources: v.sources.map(({ scriptText, ...s }) => (a.scripts ? { ...s, scriptText } : s)),
+        reports: v.reports.map(({ body, ...r }) => r),
+        recent: a.rows ? v.recent : undefined,
+      };
+      return JSON.stringify(out, null, 1);
+    },
+  },
+  {
+    name: 'economy_configure',
+    kinds: 'all',
+    only: economist,
+    description:
+      'Ställ in Ekonomi-fliken: lägg till eller ändra källor, budgetar och planer (per id; bara fälten du skickar ändras), ta bort per id, och spara anteckningar. En källa med script får sitt skript sparat i economy/sources/<id>.sh.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sources: {
+          type: 'array',
+          description: 'Källor: {id, title, kind: "cost"|"revenue", script (bash som skriver ut JSON), env ({"NAMN": "secret:<nyckelringstjänst>"} eller ett värde), every: "daily"|"manual", notes}.',
+          items: { type: 'object' },
+        },
+        budgets: { type: 'array', description: 'Budgetar: {id, title, category (null = alla kostnader), monthly (SEK)}.', items: { type: 'object' } },
+        plans: {
+          type: 'array',
+          description: 'Planer: {id, name, priceMonthly (SEK ex moms per månad), channel, feePercent, subscribers, costPerSubscriber (SEK per månad), assumptions}.',
+          items: { type: 'object' },
+        },
+        remove: { type: 'object', description: '{sources: [id], budgets: [id], plans: [id]}' },
+        notes: { type: 'string', description: 'Ersätter anteckningarna helt.' },
+      },
+    },
+    run: (a, ctx) => {
+      const out = configure(ctx.team.id, a);
+      bus.emit({ type: 'teams' });
+      return out;
+    },
+  },
+  {
+    name: 'economy_record',
+    kinds: 'all',
+    only: economist,
+    description:
+      'Bokför poster för hand: en betalning utanför Stripe, en faktura, en engångskostnad, eller mått. Samma key i samma source skrivs över; remove tar bort per key.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', description: 'Standard "manual".' },
+        kind: { type: 'string', enum: ['cost', 'revenue'] },
+        entries: { type: 'array', items: { type: 'object' }, description: '{date, amount, currency, item, category, key, plan, note}' },
+        metrics: { type: 'array', items: { type: 'object' }, description: '{name, date, value}' },
+        remove: { type: 'array', items: { type: 'string' }, description: 'Keys att ta bort ur source.' },
+      },
+    },
+    run: async (a, ctx) => {
+      const out = await record(ctx.team.id, a);
+      bus.emit({ type: 'teams' });
+      return out;
+    },
+  },
+  {
+    name: 'economy_run_source',
+    kinds: 'all',
+    only: economist,
+    description: 'Kör en källa (eller alla) nu och bokför det den skriver ut. Använd för att testa ett nytt eller ändrat skript; felet kommer tillbaka.',
+    inputSchema: { type: 'object', properties: { source: { type: 'string', description: 'Källans id; utelämna för alla.' } } },
+    run: async (a, ctx) => {
+      const out = await runSources(ctx.team.id, a.source ? String(a.source) : undefined);
+      bus.emit({ type: 'teams' });
+      return Object.entries(out)
+        .map(([id, s]) => (s.ok ? `${id}: ok, ${s.rows} rader` : `${id}: FEL\n${s.error}`))
+        .join('\n') || 'Inga källor.';
+    },
+  },
+  {
+    name: 'economy_save_report',
+    kinds: 'all',
+    only: economist,
+    description: 'Spara en rapport (analys, prognos, budgetförslag, prisförslag) i Ekonomi-fliken. Markdown, slutsatsen först.',
+    inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'] },
+    run: (a, ctx) => {
+      const file = saveReport(ctx.team.id, String(a.title), String(a.body));
+      bus.emit({ type: 'teams' });
+      return `Sparad som ${file}.`;
+    },
+  },
+];
+
+TOOLS.push(...ECONOMY_TOOLS);

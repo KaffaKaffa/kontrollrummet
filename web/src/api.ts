@@ -137,6 +137,8 @@ export interface Team {
   office: string;
   teamPrompt: string;
   hasReleases: boolean;
+  /** The Ekonomi tab is on. */
+  economy: boolean;
   /** The people in the project: who merges, decides, reviews. */
   people: { name: string; account?: string; does?: string }[];
   roles: Role[];

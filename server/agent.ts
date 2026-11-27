@@ -7,6 +7,7 @@ import { CLAUDE_BIN, PORT } from './config.ts';
 import { accountCap, hasRoomUnder } from './limits.ts';
 import { pauseLeft, pauseUntil, readRateLimitEvent } from './usage.ts';
 import { CONTROL_ROOM_TOOL_MS, claudeEnv, contextOf, describeTool, toolResultText, userLine } from './claude-run.ts';
+import { economySection } from './economy.ts';
 import { issueToken, releaseLocks, reportDenial, revokeToken, takeReport, toolGuide } from './mcp.ts';
 import { addGrant, allowedFor, neverFor } from './grants.ts';
 import { rulesFor } from './permissions.ts';
@@ -215,8 +216,9 @@ function systemPrompt(team: Team, role: Role, subtask: Subtask, prHow: string): 
         }`
       : '',
     infraSection(team),
+    economySection(team, role),
     role.kind === 'lead' || role.kind === 'bug' ? PLANNER_RULE : '',
-    `## Kontrollrummets verktyg\n\nAvsluta alltid ett kort med \`report\`.\n\n${toolGuide(role.kind)}`,
+    `## Kontrollrummets verktyg\n\nAvsluta alltid ett kort med \`report\`.\n\n${toolGuide(role, team)}`,
     '## Det här kortet',
     `Kort #${subtask.id}. Branch: ${subtask.branch ?? '(ingen)'}. Worktree: ${subtask.worktree ?? team.repo}. Basbranch: ${repoFor(team, role, subtask).baseBranch}.`,
     prHow,
