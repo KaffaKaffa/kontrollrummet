@@ -935,6 +935,15 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
       // The fix the card's own ask names, run for the card's project and account.
       const fix = subtask.ask?.login?.fix;
       if (!fix) throw new HttpError(409, 'kortet väntar inte på en inloggning');
+      if (fix.startsWith('key:')) {
+        // A missing API key: pasted at a hidden prompt, straight into the keychain.
+        openTerminal({
+          banner: `${subtask.ask?.login?.what ?? 'API-nyckel'}. Skapa nyckeln${subtask.ask?.login?.url ? ' på sidan som öppnas' : ''}, kopiera den och klistra in här.`,
+          url: subtask.ask?.login?.url,
+          secret: { service: fix.slice(4), prompt: 'Klistra in nyckeln (den syns inte när du klistrar) och tryck Enter:' },
+        });
+        return json(res, 200, { message: 'Klistra in nyckeln i Terminal-fönstret och tryck sedan Fortsätt.' });
+      }
       try {
         await fixCheck(targetForTeam(subtask.team), fix);
         return json(res, 200, { message: 'Logga in i Terminal-fönstret och tryck sedan Fortsätt.' });

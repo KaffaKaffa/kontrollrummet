@@ -4,12 +4,14 @@ import { promisify } from 'node:util';
 import { identityEnv } from './accounts.ts';
 import { bus } from './bus.ts';
 import { expandHome, TEAMS_DIR } from './config.ts';
-import { addNotice, deleteLedger, getMark, latestMetrics, listLedger, setMark, upsertLedger, upsertMetrics, type LedgerRow, type MetricRow } from './db.ts';
+import { addNotice, deleteLedger, getMark, latestMetrics, listLedger, listSubtasks, setMark, upsertLedger, upsertMetrics, type LedgerRow, type MetricRow } from './db.ts';
 import { infraEnv } from './infra.ts';
 import { execFile } from './proc.ts';
 import { getTeam, loadTeams, type Role, type Team } from './roles.ts';
 import { readSecret } from './secrets.ts';
 import { addRoleFromTemplate } from './project.ts';
+import { submitTask } from './actions.ts';
+import { OWNER } from './owner.ts';
 
 const run = promisify(execFile);
 
@@ -349,9 +351,12 @@ const sourceState = (teamId: string, id: string): SourceState | null => {
   return v ? (JSON.parse(v) as SourceState) : null;
 };
 
-/** Runs a source's script and books what it prints. Never throws: the outcome is its state. */
-export async function runSource(team: Team, source: Source): Promise<SourceState> {
-  const prev = sourceState(team.id, source.id);
+/**
+ * Runs a source's script and books what it prints. Never throws: the outcome is
+ * its state. A failure on a scheduled run (or the owner's Hämta nu) becomes a
+ * card for the economist; not when the economist runs it while working on it.
+ */
+export async function runSource(team: Team, source: Source, opts: { byEconomist?: boolean } = {}): Promise<SourceState> {
   let state: SourceState;
   let output = '';
   try {
@@ -380,21 +385,30 @@ export async function runSource(team: Team, source: Source): Promise<SourceState
     state = { at: new Date().toISOString(), ok: false, rows: 0, error: output && e instanceof SyntaxError ? `utskriften är inte JSON: ${output.slice(0, 200)}` : why };
   }
   setMark(stateScope(team.id), source.id, JSON.stringify(state));
-  if (!state.ok && prev?.ok !== false) {
-    const notice = addNotice(team.id, null, `Ekonomi: källan ${source.title} gick inte att hämta (${state.error?.split('\n')[0]}). Be ekonomen titta på det under Ekonomi.`);
-    bus.emit({ type: 'notice', notice });
+  if (!state.ok && !opts.byEconomist) {
+    handToEconomist(
+      team,
+      `källan ${source.id}`,
+      `Källan ${source.title} under Ekonomi går inte att hämta
+
+Felet (källan "${source.id}", ${source.kind === 'cost' ? 'kostnader' : 'intäkter'}):
+${state.error ?? 'okänt'}
+
+Ta reda på varför. Kan du rätta det själv (skriptet, ett ändrat API, fel endpoint), gör det med economy_configure och kör economy_run_source tills det går.
+Behövs något av ${OWNER} (en nyckel som saknas eller gått ut, en behörighet, ett konto): avsluta med report needs-you och en guide steg för steg: vilken sida, vad som klickas, vilken behörighet (bara läsning om det går), och var det ska in. Är det en API-nyckel: sätt login.what till tjänsten och nyckelns behörighet, login.fix till "key:<nyckelringsnamnet källan läser>" och login.url till sidan där nyckeln skapas, så får ${OWNER} en knapp som lägger in den. Kör källan igen när ${OWNER} säger att den är inlagd.`,
+    );
   }
   return state;
 }
 
-export async function runSources(teamId: string, only?: string): Promise<Record<string, SourceState>> {
+export async function runSources(teamId: string, only?: string, opts: { byEconomist?: boolean } = {}): Promise<Record<string, SourceState>> {
   const team = getTeam(teamId);
   if (!team) throw new Error('teamet finns inte');
   const cfg = loadEconomy(teamId);
   const list = only ? cfg.sources.filter((s) => s.id === only) : cfg.sources;
   if (only && !list.length) throw new Error(`källan ${only} finns inte`);
   const out: Record<string, SourceState> = {};
-  for (const s of list) out[s.id] = await runSource(team, s);
+  for (const s of list) out[s.id] = await runSource(team, s, opts);
   checkBudgets(teamId);
   return out;
 }
@@ -553,7 +567,24 @@ export function economyView(teamId: string): EconomyView {
   };
 }
 
-/** A notice once a month per budget whose forecast goes over it. */
+/**
+ * Something in the tab that needs looking at becomes a card for the economist,
+ * not a bare notice: the economist finds out why and comes back to the owner
+ * with what to do. One open card per thing.
+ */
+function handToEconomist(team: Team, tag: string, brief: string) {
+  const economist = economistOf(team);
+  if (!economist) {
+    const notice = addNotice(team.id, null, `Ekonomi: ${brief.split('\n')[0]}. Teamet har ingen ekonom som kan ta det.`);
+    bus.emit({ type: 'notice', notice });
+    return;
+  }
+  const marker = `[ekonomi: ${tag}]`;
+  const open = listSubtasks().some((s) => s.team === team.id && s.agent === economist.id && s.status !== 'done' && s.status !== 'failed' && s.brief.includes(marker));
+  if (!open) submitTask(team.id, `${brief}\n\n${marker}`, economist.id);
+}
+
+/** A card once a month per budget whose forecast goes over it. */
 function checkBudgets(teamId: string) {
   const view = economyView(teamId);
   for (const b of view.budgets) {
@@ -561,8 +592,15 @@ function checkBudgets(teamId: string) {
     const key = `${b.id}:${view.current.month}`;
     if (getMark(`economy-budget:${teamId}`, key) !== undefined) continue;
     setMark(`economy-budget:${teamId}`, key);
-    const notice = addNotice(teamId, null, `Ekonomi: ${b.title} ser ut att landa på ${fmt(b.forecast)} kr i ${view.current.month}, över budgeten på ${fmt(b.monthly)} kr.`);
-    bus.emit({ type: 'notice', notice });
+    const team = getTeam(teamId);
+    if (!team) continue;
+    handToEconomist(
+      team,
+      `budgeten ${b.id}`,
+      `${b.title} ser ut att gå över budgeten i ${view.current.month}
+
+Prognosen är ${fmt(b.forecast)} kr mot budgeten ${fmt(b.monthly)} kr. Ta reda på vad som driver det (vilka poster, vilken tjänst, sedan när) och vad som går att göra. Avsluta med report needs-you: question = vad som hänt och ditt förslag; options = förslagen, t.ex. "Höj budgeten till … kr", "Gör åtgärden …", "Låt det vara".`,
+    );
   }
 }
 
@@ -597,12 +635,13 @@ export function economySection(team: Team, role: Role): string {
 
 Projektet har en Ekonomi-flik som visar kostnader och intäkter per månad, budget mot utfall, prenumerationsplanernas marginal, mått och dina rapporter. Allt där kommer från dig: det finns inga formulär. Ägaren ber dig i klartext, och du ställer in det med verktygen economy_*. Underlaget ligger i ${dir} (utanför git; lägg aldrig siffror i repot).
 
-- **Källor** (economy_configure sources): ett bash-skript per tjänst som hämtar kostnader eller intäkter över deras API eller CLI (az, gh, curl mot Stripe, RevenueCat, App Store Connect, Google Play, OpenAI, Vercel …). Kontrollrummet kör dem en gång om dygnet utan att det kostar tokens. Testa alltid med economy_run_source innan du är klar. Nycklar ligger i nyckelringen, aldrig i skriptet: env {"STRIPE_KEY": "secret:control-room-${team.id}-stripe"}; saknas nyckeln, be ägaren lägga in den (report needs-you med exakt nyckelringsnamn och vilken behörighet nyckeln ska ha, helst bara läsning). Skripten får bara läsa.
+- **Källor** (economy_configure sources): ett bash-skript per tjänst som hämtar kostnader eller intäkter över deras API eller CLI (az, gh, curl mot Stripe, RevenueCat, App Store Connect, Google Play, OpenAI, Vercel …). Kontrollrummet kör dem en gång om dygnet utan att det kostar tokens. Testa alltid med economy_run_source innan du är klar. Nycklar ligger i nyckelringen, aldrig i skriptet: env {"STRIPE_KEY": "secret:control-room-${team.id}-stripe"}; saknas nyckeln eller har den gått ut: report needs-you med en guide steg för steg (vilken sida, vad som klickas, vilken behörighet, helst bara läsning) och login: what = tjänsten och behörigheten, fix = "key:<nyckelringsnamnet>", url = sidan där nyckeln skapas. Då får ägaren en knapp som lägger in nyckeln. Skripten får bara läsa.
 - **Manuella poster** (economy_record): en betalning utanför Stripe, en engångskostnad, en faktura ägaren berättar om. Fråga hellre än gissa datum och belopp.
-- **Budgetar** (budgets): SEK per månad, per kategori eller totalt. Kontrollrummet säger till ägaren när prognosen går över.
+- **Budgetar** (budgets): SEK per månad, per kategori eller totalt. Går prognosen över får du ett kort om det.
 - **Planer** (plans): pris per månad ex moms, kanal och avgift, antal betalande (från mått eller angivet), och din uppskattning costPerSubscriber med assumptions: vad en abonnent på planen kostar i drift. Räkna från riktiga kostnader och mått; visa hur i en rapport.
 - **Rapporter** (economy_save_report): analyser, prognoser, budgetförslag, uppskalningskalkyler och prisförslag. Markdown, slutsatsen först, antaganden synliga.
 - **Anteckningar** (notes): det du behöver minnas om affären, faktureringen och beslut.
+- **Avstämning**: ett kort från ägaren slutar aldrig tyst. Avsluta med report needs-you: question = avstämningen (vad du gjorde, siffrorna, slutsatsen, vad som återstår), kort och med det viktigaste först; options = rimliga nästa steg plus "Bra, klart". Säger ägaren klart: report done med samma sammanfattning. Kort som kontrollrummet själv skapar (en källa som slutat fungera, en budget som spricker) avslutas likadant när ägaren behöver göra eller bestämma något; har du löst det själv räcker report done med vad som var fel och vad du gjorde.
 - **Ekonomkonsulten** ser inte fliken själv: när du frågar den (consult), ta med de siffror ur economy_read den behöver.
 
 ${FORMAT}

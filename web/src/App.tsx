@@ -1355,7 +1355,7 @@ export function App() {
         ) : view === 'settings' ? (
           <ProjectSettings board={board} team={teamBoard.team} />
         ) : view === 'economy' ? (
-          <Economy team={teamBoard.team} />
+          <Economy team={teamBoard.team} cards={teamBoard.subtasks} />
         ) : view === 'releases' ? (
           <Releases team={teamBoard.team.id} jobs={teamBoard.jobs} />
         ) : (

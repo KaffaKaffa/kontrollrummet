@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { post, type Team } from './api.ts';
+import { post, type Subtask, type Team } from './api.ts';
 import { Markdown } from './markdown.tsx';
+import { StatusBadge } from './ui.tsx';
 
 // Mirrors EconomyView in server/economy.ts.
 interface Source {
@@ -87,7 +88,7 @@ const IDEAS = [
   'Föreslå en månadsbudget utifrån de senaste månaderna.',
 ];
 
-export function Economy({ team }: { team: Team }) {
+export function Economy({ team, cards }: { team: Team; cards: Subtask[] }) {
   const [view, setView] = useState<View | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(() => {
@@ -141,6 +142,7 @@ export function Economy({ team }: { team: Team }) {
       </header>
 
       <Ask team={team} economist={view.economist} empty={!view.sources.length && !hasData} />
+      {view.economist && <Answers team={team} economist={view.economist} cards={cards} />}
 
       {error && <p className="settings-note">{error}</p>}
 
@@ -213,7 +215,7 @@ function Ask({ team, economist, empty }: { team: Team; economist: View['economis
         <button type="button" className="btn btn-primary" disabled={state.busy || !text.trim()} onClick={() => void send()}>
           Skicka
         </button>
-        {state.sent && <span className="saved">Skickat. Kortet syns på boarden.</span>}
+        {state.sent && <span className="saved">Skickat. Svaret kommer här under och i inkorgen.</span>}
         {state.error && <span className="composer-error">{state.error}</span>}
       </div>
       {empty && (
@@ -225,6 +227,42 @@ function Ask({ team, economist, empty }: { team: Team; economist: View['economis
           ))}
         </div>
       )}
+    </section>
+  );
+}
+
+/**
+ * The economist's latest cards, with its answer: the reconciliation the owner
+ * gets back, also after the card is done and gone from the inbox.
+ */
+function Answers({ team, economist, cards }: { team: Team; economist: NonNullable<View['economist']>; cards: Subtask[] }) {
+  const mine = cards
+    .filter((s) => s.team === team.id && s.agent === economist.id && s.parentId === null)
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 6);
+  if (!mine.length) return null;
+  return (
+    <section className="eco-card eco-answers">
+      <h3>Från {economist.name}</h3>
+      {mine.map((s) => {
+        const answer = s.status === 'needs-you' ? s.ask?.question : s.summary;
+        return (
+          <article key={s.id} className={`eco-answer ${s.status === 'needs-you' ? 'is-waiting' : ''}`}>
+            <header>
+              <a href={`#/${team.id}/office/card/${s.id}`}>
+                #{s.id} {s.brief.split('\n')[0].slice(0, 100)}
+              </a>
+              <StatusBadge status={s.status} />
+            </header>
+            {answer ? <Markdown source={answer} /> : <p className="settings-muted">{s.status === 'running' || s.status === 'queued' ? 'Arbetar …' : 'Inget svar skrivet.'}</p>}
+            {s.status === 'needs-you' && (
+              <a className="btn btn-quiet" href={`#/${team.id}/office/card/${s.id}`}>
+                Svara
+              </a>
+            )}
+          </article>
+        );
+      })}
     </section>
   );
 }

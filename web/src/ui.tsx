@@ -583,6 +583,8 @@ export function LoginPrompt({ subtask, owner }: { subtask: Subtask; owner: strin
       setBusy(false);
     }
   };
+  // A missing API key, pasted into the keychain, rather than a login.
+  const key = login.fix?.startsWith('key:') ?? false;
   const logIn = () =>
     run(async () => {
       if (login.fix) {
@@ -594,16 +596,20 @@ export function LoginPrompt({ subtask, owner }: { subtask: Subtask; owner: strin
       }
     });
   const goOn = () =>
-    run(() => post(`/api/subtasks/${subtask.id}/messages`, { text: subtask.ask?.retry ?? `${owner} har loggat in igen: ${login.what}. Fortsätt.` }));
+    run(() =>
+      post(`/api/subtasks/${subtask.id}/messages`, {
+        text: subtask.ask?.retry ?? (key ? `${owner} har lagt in nyckeln: ${login.what}. Fortsätt.` : `${owner} har loggat in igen: ${login.what}. Fortsätt.`),
+      }),
+    );
   return (
     <div className="login-prompt" role="alert">
       <p>
-        <strong>Utloggat:</strong> {login.what}
+        <strong>{key ? 'Nyckel saknas:' : 'Utloggat:'}</strong> {login.what}
       </p>
       <div className="login-prompt-actions">
         {(login.fix || login.url) && (
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void logIn()}>
-            Logga in
+            {key ? 'Lägg in nyckeln' : 'Logga in'}
           </button>
         )}
         <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => void goOn()}>

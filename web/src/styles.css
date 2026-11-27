@@ -4702,6 +4702,26 @@ button.link-chip {
   min-width: 0;
 }
 
+.eco-answer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding-top: var(--space-12);
+  border-top: 1px solid var(--color-line-default);
+}
+.eco-answer:first-of-type {
+  padding-top: 0;
+  border-top: 0;
+}
+.eco-answer > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-12);
+}
+.eco-answer > .btn {
+  align-self: flex-start;
+}
 .eco-card h3 {
   font-family: var(--font-display);
   font-size: var(--text-title-sm-size);
