@@ -1,11 +1,14 @@
 import { execFile } from './proc.ts';
-import { existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { DATA_DIR } from './config.ts';
 import { promisify } from 'node:util';
 import type { RepoInfo, Team } from './roles.ts';
 import { setExcluded } from './project.ts';
 
 const run = promisify(execFile);
+/** Files outside git from removed worktrees, one tgz per card. */
+const ARCHIVE_DIR = join(DATA_DIR, 'worktree-arkiv');
 
 /** "Lägg till en rad i loggen" → "lagg-till-en-rad-i-loggen", capped. */
 export function slug(text: string): string {
@@ -100,15 +103,27 @@ export const isCardWorktree = (path: string) => /[/\\]\.claude[/\\]worktrees[/\\
 /**
  * Removes a done card's worktree to give the disk back (node_modules, Pods,
  * builds: gigabytes each). The branch stays, so the card can be picked up again.
- * Git refuses when anything in it is changed or untracked, and then it stays:
- * nothing that is not in git is ever thrown away.
+ * What is in git and changed keeps it where it is. Files outside git (a tester's
+ * screenshots, a designer's sketches) are packed into the archive first: a
+ * tester's worktree almost always has some, and would otherwise never go.
  */
 export async function removeWorktree(path: string): Promise<boolean> {
   if (!isCardWorktree(path) || !existsSync(path)) return false;
   try {
+    const status = (await run('git', ['status', '--porcelain'], { cwd: path })).stdout;
+    const lines = status.split('\n').filter(Boolean);
+    if (lines.some((l) => !l.startsWith('??'))) return false;
+    if (lines.length) {
+      mkdirSync(ARCHIVE_DIR, { recursive: true });
+      const files = (await run('git', ['ls-files', '-o', '--exclude-standard', '-z'], { cwd: path })).stdout;
+      const list = join(ARCHIVE_DIR, `.${basename(path)}.list`);
+      writeFileSync(list, files);
+      await run('tar', ['--null', '-T', list, '-czf', join(ARCHIVE_DIR, `${basename(path)}.tgz`)], { cwd: path });
+      rmSync(list, { force: true });
+    }
     // From the main checkout: a worktree is not removed from inside itself.
     const repo = path.replace(/[/\\]\.claude[/\\]worktrees[/\\].*$/, '');
-    await run('git', ['worktree', 'remove', path], { cwd: repo });
+    await run('git', ['worktree', 'remove', '--force', path], { cwd: repo });
     return true;
   } catch {
     return false;
