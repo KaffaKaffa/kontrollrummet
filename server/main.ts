@@ -198,7 +198,7 @@ function state() {
       maxAgents: t.maxAgents,
       office: t.office,
       hasLogo: Boolean(logoPath(t.id)),
-      mcpServers: availableServers(t).map(({ id, label, note, source, auth, suggestWhen }) => ({ id, label, note, source: sourceLabel(source), auth, suggestWhen })),
+      mcpServers: availableServers(t).map((s) => ({ id: s.id, label: s.label, note: s.note, source: sourceLabel(s), auth: s.auth, suggestWhen: s.suggestWhen })),
       teamPrompt: t.teamPrompt,
       hasReleases: Boolean(t.releases?.apps.length),
       economy: economyEnabled(t.id),
