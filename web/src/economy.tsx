@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { post, type Board, type Role, type Subtask, type Team } from './api.ts';
-import { Markdown } from './markdown.tsx';
+import { ReportSheet } from './report.tsx';
 import { Avatar, CardDetail, Composer } from './ui.tsx';
 
 // Mirrors EconomyView in server/economy.ts.
@@ -628,21 +628,19 @@ function Reports({ reports }: { reports: View['reports'] }) {
   return (
     <section className="eco-card">
       <h3>Rapporter</h3>
-      <ul className="eco-list">
-        {reports.map((r) => (
-          <li key={r.file}>
-            <button type="button" className="btn btn-quiet" aria-expanded={open === r.file} onClick={() => setOpen(open === r.file ? null : r.file)}>
-              {r.title}
-            </button>
-            <small>{when(r.at)}</small>
-          </li>
-        ))}
+      <ul className="rep-list">
+        {[...reports]
+          .sort((a, b) => b.file.localeCompare(a.file))
+          .map((r) => (
+            <li key={r.file}>
+              <button type="button" onClick={() => setOpen(r.file)}>
+                <strong>{r.title}</strong>
+                <small>{when(r.at)}</small>
+              </button>
+            </li>
+          ))}
       </ul>
-      {shown && (
-        <div className="eco-report">
-          <Markdown source={shown.body} />
-        </div>
-      )}
+      {shown && <ReportSheet title={shown.title} at={shown.at} body={shown.body} onClose={() => setOpen(null)} />}
     </section>
   );
 }
