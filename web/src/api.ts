@@ -145,6 +145,7 @@ export interface Team {
 export type InfraMonitor =
   | { type: 'sentry'; org: string; project: string }
   | { type: 'appInsights'; appId: string; subscription: string; azureConfigDir?: string }
+  | { type: 'boardsBugs'; field?: string }
   | { type: 'googleLogging'; project: string; account?: string };
 
 /** One thing the project runs on or reads errors from (server/roles.ts InfraItem). */
