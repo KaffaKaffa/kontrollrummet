@@ -226,7 +226,7 @@ function azureParts(url: string): { org: string; project: string; repo: string }
   return m ? { org: m[1].replace(/^[^@]+@/, ''), project: decodeURIComponent(m[2]), repo: decodeURIComponent(m[3]) } : null;
 }
 
-async function azureRemote(repo: string): Promise<{ org: string; project: string; repo: string }> {
+export async function azureRemote(repo: string): Promise<{ org: string; project: string; repo: string }> {
   const remote = (await run('git', ['remote', 'get-url', 'origin'], { cwd: repo })).stdout.trim();
   const parts = azureParts(remote);
   if (!parts) throw new Error(`origin (${remote}) ser inte ut som ett Azure DevOps-repo`);
@@ -412,6 +412,15 @@ export async function providerFor(repo: string): Promise<GitProvider | null> {
   const p = provider(hostOf(remote));
   byRepo.set(repo, p);
   return p;
+}
+
+/**
+ * The provider a PR link belongs to, whatever the repo's origin is now: a card
+ * opened before a team moved host keeps a link to the old one.
+ */
+export async function providerForPr(prUrl: string, repo: string): Promise<GitProvider | null> {
+  for (const p of Object.values(PROVIDERS)) if (new RegExp(p.prUrl.source).test(prUrl)) return p;
+  return providerFor(repo);
 }
 
 /** Every PR link an agent's text may hold, whichever host. */

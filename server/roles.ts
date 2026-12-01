@@ -79,7 +79,9 @@ export interface Role {
 export type InfraMonitor =
   | { type: 'sentry'; org: string; project: string }
   | { type: 'appInsights'; appId: string; subscription: string; azureConfigDir?: string }
-  | { type: 'googleLogging'; project: string; account?: string };
+  | { type: 'googleLogging'; project: string; account?: string }
+  /** Open Bugs in the repo's Azure DevOps Boards that a scan filed: the ones with this field set (default Custom.ScanFingerprint). */
+  | { type: 'boardsBugs'; field?: string };
 
 /**
  * One thing the project runs on or reads from: a Firebase project, an App

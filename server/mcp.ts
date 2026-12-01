@@ -520,7 +520,7 @@ const TOOLS: Tool[] = [
     name: 'ask_peer',
     kinds: ['lead', 'architect'],
     description:
-      'Fråga eller lämna något till ett annat kontrollrum (en kollegas, med eget namn i handoff) via en GitHub-issue i repot. Använd det för det som kräver den andra personens beslut, kod eller miljö, inte för sådant teamet kan själv. Rapportera sedan watching; du väcks när de svarar eller stänger issuen.',
+      'Fråga eller lämna något till ett annat kontrollrum (en kollegas, med eget namn i handoff) via en GitHub-issue i repot, eller ett work item (Issue) i Azure DevOps Boards när repot ligger där. Använd det för det som kräver den andra personens beslut, kod eller miljö, inte för sådant teamet kan själv. Rapportera sedan watching; du väcks när de svarar eller stänger issuen eller work itemet.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -530,12 +530,12 @@ const TOOLS: Tool[] = [
       },
       required: ['peer', 'title', 'body'],
     },
-    run: async (a, ctx) => `Issue skapad: ${await askPeer(ctx.team.id, ctx.subtask.id, String(a.peer), String(a.title), String(a.body))}. Rapportera watching.`,
+    run: async (a, ctx) => `Skapad: ${await askPeer(ctx.team.id, ctx.subtask.id, String(a.peer), String(a.title), String(a.body))}. Rapportera watching.`,
   },
   {
     name: 'reply_peer',
     kinds: ['lead', 'architect'],
-    description: 'Svara på en GitHub-issue från eller till ett annat kontrollrum. close: true stänger den.',
+    description: 'Svara på en GitHub-issue eller ett work item i DevOps Boards från eller till ett annat kontrollrum. issue är numret (work itemets id i Boards). close: true stänger den.',
     inputSchema: {
       type: 'object',
       properties: { issue: { type: 'number' }, text: { type: 'string' }, close: { type: 'boolean' } },
