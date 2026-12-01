@@ -386,12 +386,13 @@ Kontrollrummet läser nya fel från projektets felkällor, var 30:e minut om ing
 - **Sentry** läses med Sentrys CLI (`sentry`, inloggat).
 - **Application Insights** läses med en `az`-token för prenumerationen, i projektets az-profil. Kollen hämtar undantag per problem och serverfel (5xx) per anrop, för senaste dygnet.
 - **Google Cloud Logging** (Firebase Functions, Cloud Run) läses med `gcloud logging read` som projektets Google-konto.
+- **Bugs i Azure DevOps Boards** som en scan har skapat (`"monitor": { "type": "boardsBugs" }`) läses med `az rest` i projektets az-profil, ur projektet som repots origin pekar på. Det är Bugs i läget New eller Active där fältet `Custom.ScanFingerprint` har ett värde (ett annat fält anges med `field`). En Bug som öppnas igen, till exempel vid en regression, räknas som ny.
 
 Felkällorna är poster under Infrastruktur med en `monitor`; Identifiera hittar dem oftast själv.
 
 ### Prata med ett annat kontrollrum
 
-Två kontrollrum pratar med varandra via GitHub-issues i teamets repo, så det behövs ingen öppning mot nätet:
+Två kontrollrum pratar med varandra via GitHub-issues i teamets repo, eller via work items (typen Issue) i Azure DevOps Boards när repot ligger i Azure DevOps. Etiketten blir då en tagg på work itemet. Det behövs ingen öppning mot nätet:
 
 ```json
 "handoff": { "label": "kontrollrum:anna", "name": "Anna", "peers": { "erik": "kontrollrum:erik" } }
@@ -399,8 +400,8 @@ Två kontrollrum pratar med varandra via GitHub-issues i teamets repo, så det b
 
 - **Ta emot:** en öppen issue med din etikett blir en uppgift hos din teamleader. Den kan komma från det andra kontrollrummet eller från någon som skapar den för hand på GitHub. Issuen får svaret "Mottaget", och när kortet är klart skrivs sammanfattningen som svar och issuen stängs.
 - **Skicka:** teamleadern och arkitekten har verktyget `ask_peer`. Det skapar en issue med mottagarens etikett. Kortet som frågade väcks när mottagaren svarar eller stänger issuen. Med `reply_peer` svarar de i en tråd.
-- **Markering:** varje kommentar bär en osynlig markering med rummets namn, så att inget kontrollrum svarar sig självt.
-- **Kostnad:** kollen sker med `gh` var tredje minut och kostar inga tokens.
+- **Markering:** varje kommentar bär en osynlig markering med rummets namn, så att inget kontrollrum svarar sig självt. Boards tar bort HTML-kommentarer, så där är markeringen ett tomt `<span data-kontrollrum=…>`.
+- **Kostnad:** kollen sker med `gh` (eller `az rest` mot Boards) var tredje minut och kostar inga tokens.
 
 Båda måste ha varandras etiketter i `peers`, och båda behöver skrivrätt i repot.
 

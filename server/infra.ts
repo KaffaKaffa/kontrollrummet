@@ -56,6 +56,8 @@ const cleanCommand = (c: unknown): string[] | null =>
 const slug = (s: string) => s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'post';
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROJECT_ID = /^[a-z][a-z0-9-]{4,29}$/;
+/** A work item field's reference name: Custom.ScanFingerprint. */
+const FIELD_REF = /^[A-Za-z][\w]*(\.[A-Za-z][\w]*)+$/;
 
 function cleanMonitor(m: unknown): InfraMonitor | undefined {
   if (!m || typeof m !== 'object') return undefined;
@@ -64,6 +66,7 @@ function cleanMonitor(m: unknown): InfraMonitor | undefined {
   if (r.type === 'sentry' && s('org') && s('project')) return { type: 'sentry', org: s('org'), project: s('project') };
   if (r.type === 'appInsights' && GUID.test(s('appId')) && GUID.test(s('subscription')))
     return { type: 'appInsights', appId: s('appId'), subscription: s('subscription'), ...(s('azureConfigDir') ? { azureConfigDir: s('azureConfigDir') } : {}) };
+  if (r.type === 'boardsBugs') return { type: 'boardsBugs', ...(FIELD_REF.test(s('field')) ? { field: s('field') } : {}) };
   if (r.type === 'googleLogging' && PROJECT_ID.test(s('project'))) return { type: 'googleLogging', project: s('project'), ...(s('account') ? { account: s('account') } : {}) };
   return undefined;
 }
@@ -428,7 +431,8 @@ const ITEM = {
       type: 'object',
       additionalProperties: false,
       properties: {
-        type: { type: 'string', enum: ['sentry', 'appInsights', 'googleLogging'] },
+        type: { type: 'string', enum: ['sentry', 'appInsights', 'googleLogging', 'boardsBugs'] },
+        field: { type: 'string' },
         org: { type: 'string' },
         project: { type: 'string' },
         appId: { type: 'string' },

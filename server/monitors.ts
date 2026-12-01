@@ -6,6 +6,7 @@ import { loadTeams, type InfraMonitor, type Team } from './roles.ts';
 import { expandHome } from './config.ts';
 import { identityEnv } from './accounts.ts';
 import { OWNER } from './owner.ts';
+import { getFields, queryIds, webUrl } from './boards.ts';
 
 const run = promisify(execFile);
 
@@ -18,7 +19,7 @@ const run = promisify(execFile);
  */
 
 interface Finding {
-  source: 'Sentry' | 'App Insights' | 'Cloud Logging';
+  source: 'Sentry' | 'App Insights' | 'Cloud Logging' | 'Boards';
   key: string;
   title: string;
   detail: string;
@@ -98,6 +99,36 @@ async function googleLogging(cfg: Extract<InfraMonitor, { type: 'googleLogging' 
   }));
 }
 
+/**
+ * Open Bugs a scan filed in the repo's Azure DevOps Boards: the field is how the
+ * scan finds its own Bug again, so only its Bugs have it. The key holds the date
+ * the Bug was created or last activated, so a reopened Bug (a regression) is new
+ * again while one that is only commented on is not.
+ */
+export async function boardsBugs(team: Team, cfg: Extract<InfraMonitor, { type: 'boardsBugs' }>): Promise<Finding[]> {
+  const field = cfg.field ?? 'Custom.ScanFingerprint';
+  const dir = team.azureConfigDir;
+  const t = { repo: team.repo, who: { account: team.account, azureConfigDir: dir ? expandHome(dir) : null } };
+  const ids = await queryIds(
+    t,
+    `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project AND [System.WorkItemType] = 'Bug' AND [${field}] <> '' AND [System.State] IN ('New', 'Active') ORDER BY [System.ChangedDate] DESC`,
+    100,
+  );
+  const items = await getFields(t, ids, ['System.Title', 'System.State', 'System.CreatedDate', 'Microsoft.VSTS.Common.ActivatedDate', 'Microsoft.VSTS.Common.Severity', 'System.Tags']);
+  return Promise.all(
+    items.map(async ({ id, fields: f }) => {
+      const since = String(f['Microsoft.VSTS.Common.ActivatedDate'] ?? f['System.CreatedDate'] ?? '');
+      return {
+        source: 'Boards' as const,
+        key: `${id}@${since}`,
+        title: `Bug #${id}: ${String(f['System.Title'] ?? '')}`,
+        detail: [f['System.State'], f['Microsoft.VSTS.Common.Severity'], f['System.Tags'], since && `sedan ${since}`].filter(Boolean).join(' · '),
+        link: await webUrl(t, id),
+      };
+    }),
+  );
+}
+
 /** The list's error sources: [key for the marks, label, read]. The key is the item's, so each keeps its own memory. */
 function sourcesOf(team: Team): [string, string, () => Promise<Finding[]>][] {
   return team.infraItems
@@ -105,9 +136,15 @@ function sourcesOf(team: Team): [string, string, () => Promise<Finding[]>][] {
     .map((i) => {
       const m = i.monitor!;
       const read =
-        m.type === 'sentry' ? () => sentry(m) : m.type === 'appInsights' ? () => appInsights(team, m) : () => googleLogging(m);
+        m.type === 'sentry'
+          ? () => sentry(m)
+          : m.type === 'appInsights'
+            ? () => appInsights(team, m)
+            : m.type === 'boardsBugs'
+              ? () => boardsBugs(team, m)
+              : () => googleLogging(m);
       // The keys from before the list, so a source moved into it does not report everything again.
-      const key = m.type === 'sentry' ? 'sentry' : m.type === 'appInsights' ? 'appinsights' : 'googlelogging';
+      const key = m.type === 'sentry' ? 'sentry' : m.type === 'appInsights' ? 'appinsights' : m.type === 'boardsBugs' ? 'boardsbugs' : 'googlelogging';
       const taken = team.infraItems.filter((x) => x.monitor?.type === m.type).length > 1;
       return [taken ? `${key}:${i.id}` : key, i.title, read] as [string, string, () => Promise<Finding[]>];
     });
@@ -119,7 +156,7 @@ export async function testMonitors(team: Team) {
     sourcesOf(team).map(async ([, label, read]) => {
       try {
         const found = await read();
-        return { source: label, ok: true, detail: found.length ? `${found.length} olika fel senaste dygnet.` : 'Svarar. Inga fel senaste dygnet.' };
+        return { source: label, ok: true, detail: found.length ? `${found.length} olika fel.` : 'Svarar. Inga fel just nu.' };
       } catch (err) {
         const e = err as { stderr?: string; message: string };
         return { source: label, ok: false, detail: String(e.stderr || e.message).split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 300) ?? 'okänt fel' };
@@ -157,7 +194,7 @@ async function checkTeam(team: Team) {
   const lines = fresh.map((f) => `- [${f.source}] ${f.title}\n  ${f.detail}${f.link ? `\n  ${f.link}` : ''}`);
   const text = `Nya fel i prod: ${fresh.length} st (${[...new Set(fresh.map((f) => f.source))].join(', ')})
 
-Hittade av kontrollrummets felkoll. Triagera: läs detaljerna (sentry issue view <id> --json, Application Insights, eller gcloud logging read), slå ihop det som hör ihop, skapa kort för det som behöver rättas och säg vilka som är kända eller ofarliga. Det du inte kan avgöra går till ${OWNER} som needs-you.
+Hittade av kontrollrummets felkoll. Triagera: läs detaljerna (sentry issue view <id> --json, Application Insights, gcloud logging read, eller för en Bug i Boards az boards work-item show --id <id> och fältet Microsoft.VSTS.TCM.ReproSteps), slå ihop det som hör ihop, skapa kort för det som behöver rättas och säg vilka som är kända eller ofarliga. Det du inte kan avgöra går till ${OWNER} som needs-you.
 
 ${lines.join('\n')}`;
   submitTask(team.id, text, bug?.id);

@@ -1,4 +1,4 @@
-import { providerFor, type OwnPr, type PrFeedback } from './git.ts';
+import { providerFor, providerForPr, type OwnPr, type PrFeedback } from './git.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './config.ts';
@@ -155,7 +155,7 @@ async function settlePr(s: Subtask): Promise<string> {
   if (!team || !s.prUrl) throw new Error('kortet har ingen PR');
   // The repo the card worked in, on GitHub or Azure DevOps, as the team's account.
   const repo = repoFor(team, team.roles.find((r) => r.id === s.agent), s);
-  const host = await providerFor(repo.path);
+  const host = await providerForPr(s.prUrl, repo.path);
   if (!host) throw new Error('repot har ingen GitHub- eller Azure DevOps-remote');
   const { state, mergeable, review } = await host.prState(s.prUrl, repo.path, { account: team.account, azureConfigDir: team.azureConfigDir });
   if (state === 'OPEN') noteReview(s, team, review);
@@ -340,7 +340,7 @@ async function checkFeedback() {
     const team = getTeam(owner.team);
     if (!team) continue;
     const repo = repoFor(team, team.roles.find((r) => r.id === owner.agent), owner);
-    const host = await providerFor(repo.path);
+    const host = await providerForPr(url, repo.path);
     if (!host) continue;
     const account = { account: team.account, azureConfigDir: team.azureConfigDir };
     let all: PrFeedback[];
@@ -451,7 +451,7 @@ export async function closerLookNow(id: number): Promise<Subtask> {
   const team = getTeam(owner.team);
   if (!team) throw new Error('projektet finns inte');
   const repo = repoFor(team, team.roles.find((r) => r.id === owner.agent), owner);
-  const host = await providerFor(repo.path);
+  const host = await providerForPr(owner.prUrl, repo.path);
   if (!host) throw new Error('repot har ingen GitHub- eller Azure DevOps-remote');
   const all = await host.prFeedback(owner.prUrl, repo.path, { account: team.account, azureConfigDir: team.azureConfigDir });
   const reason = all.map(closerLook).filter(Boolean).at(-1);
