@@ -223,7 +223,7 @@ export async function runChecks(t: CheckTarget, opts: { mcp?: boolean } = {}): P
         detail: push
           ? 'Agenterna kan pusha och öppna PR:er'
           : h === 'azure'
-            ? `${me} kommer inte åt repot. Ge projektet en egen Azure-profil under Projektet och logga in där med rätt konto.`
+            ? `${me} kommer inte åt repot. Ge projektet en egen az-profil under Git → Azure DevOps och logga in där med rätt konto.`
             : 'Kontot saknar skrivrätt, eller repot hittas inte',
         fix: !push && h === 'azure' ? { label: 'Logga in i projektets profil', kind: 'terminal', id: 'azure-profile' } : undefined,
       });
@@ -291,7 +291,7 @@ export async function fixCheck(t: CheckTarget, fixId: string): Promise<string> {
   }
   if (fixId === 'azure-profile') {
     // Never az login in the shared ~/.azure for one project: it would switch every other project's az too.
-    if (!t.azureConfigDir) throw new Error('Ge först projektet en egen Azure-profil (under Infrastruktur → Azure), och logga sedan in där.');
+    if (!t.azureConfigDir) throw new Error('Ge först projektet en egen az-profil under Git → Azure DevOps, och logga sedan in där.');
     openTerminal({
       ...as('logga in Azure DevOps i projektets profil'),
       steps: [['az', 'login'], ['az', 'extension', 'add', '--name', 'azure-devops', '--only-show-errors']],
@@ -300,7 +300,7 @@ export async function fixCheck(t: CheckTarget, fixId: string): Promise<string> {
   }
   if (fixId === 'azure-portal') {
     const dir = t.azurePortalConfigDir ?? t.azureConfigDir;
-    if (!dir) throw new Error('Ge först projektet en egen Azure-profil (under Infrastruktur → Azure), och logga sedan in där.');
+    if (!dir) throw new Error('Ge först projektet en egen az-profil: under Git → Azure DevOps, eller som AZURE_PORTAL_CONFIG_DIR på en Azure-post under Infrastruktur. Logga sedan in där.');
     openTerminal({ ...as('logga in Azure-portalen i projektets profil', { account: t.account, azureConfigDir: dir }), steps: [['az', 'login']] });
     return `Logga in med kontot som når portalens resurser. Profilen är ${dir}.`;
   }
