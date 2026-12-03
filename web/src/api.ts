@@ -222,6 +222,15 @@ export interface Approval {
   suggestedRules?: string[];
   /** Claude Code already said no on its own; a yes allows it on the card and runs it again. */
   denied?: string;
+  /** AskUserQuestion: questions to answer rather than a tool to allow. */
+  questions?: AskQuestion[];
+}
+
+export interface AskQuestion {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  options: { label: string; description?: string }[];
 }
 
 /** One question to a consultant: who asked, its reasoning and searches, and the answer (server/consultations.ts). */

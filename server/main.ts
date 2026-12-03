@@ -869,7 +869,11 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
       for (const rule of rules)
         addRule(body.scope === 'global' ? 'global' : 'team', open.team, rule, { ...(open.subtaskId != null ? { card: open.subtaskId } : {}), command: open.summary.slice(0, 200) });
     }
-    const ok = decideApproval(approval[1], body.allow === true, typeof body.reason === 'string' ? body.reason : undefined);
+    const answers =
+      body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers)
+        ? Object.fromEntries(Object.entries(body.answers as Record<string, unknown>).map(([q, a]) => [q, String(a)]))
+        : undefined;
+    const ok = decideApproval(approval[1], body.allow === true, typeof body.reason === 'string' ? body.reason : undefined, answers);
     if (!ok) throw new HttpError(404, 'frågan är redan besvarad');
     return json(res, 200, {});
   }

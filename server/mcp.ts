@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { bus, type Approval } from './bus.ts';
+import { bus, type Approval, type AskQuestion } from './bus.ts';
 import { suggestRules } from './permissions.ts';
 import { OWNER, OWNERS } from './owner.ts';
 import { finishConsultation, progress, startConsultation } from './consultations.ts';
@@ -188,15 +188,22 @@ export function unlockDeploy(resource: string) {
 
 // ---------------------------------------------------------------- approvals
 
-const pending = new Map<string, { approval: Approval; resolve: (allow: boolean, reason?: string) => void }>();
+/** The owner's answer; answers only for AskUserQuestion, keyed by question text. */
+export interface Decision {
+  allow: boolean;
+  reason?: string;
+  answers?: Record<string, string>;
+}
+
+const pending = new Map<string, { approval: Approval; resolve: (d: Decision) => void }>();
 
 export const listApprovals = () => [...pending.values()].map((p) => p.approval);
 
-export function decideApproval(id: string, allow: boolean, reason?: string) {
+export function decideApproval(id: string, allow: boolean, reason?: string, answers?: Record<string, string>) {
   const p = pending.get(id);
   if (!p) return false;
   pending.delete(id);
-  p.resolve(allow, reason);
+  p.resolve({ allow, reason, ...(allow && answers ? { answers } : {}) });
   bus.emit({ type: 'approval-done', id });
   return true;
 }
@@ -205,7 +212,7 @@ export function decideApproval(id: string, allow: boolean, reason?: string) {
 const APPROVAL_TIMEOUT = 4 * 60 * 60 * 1000;
 const NO_ANSWER = 'Ingen svarade än.';
 
-function askApproval(subtask: Subtask, tool: string, input: unknown): Promise<{ allow: boolean; reason?: string }> {
+function askApproval(subtask: Subtask, tool: string, input: unknown): Promise<Decision> {
   const asked = requestApproval({ subtaskId: subtask.id, team: subtask.team }, tool, input);
   bus.emit({ type: 'event', event: addEvent(subtask.id, 'status', `Väntar på ditt godkännande: ${tool} ${asked.approval.summary.slice(0, 200)}`) });
   return asked.answer;
@@ -217,8 +224,11 @@ export function requestApproval(
   tool: string,
   input: unknown,
   denied?: string,
-): { approval: Approval; answer: Promise<{ allow: boolean; reason?: string }> } {
-  const detail =
+): { approval: Approval; answer: Promise<Decision> } {
+  const questions = tool === 'AskUserQuestion' ? askedQuestions(input) : undefined;
+  const detail = questions
+    ? questions.map((q) => q.question).join('\n')
+    :
     input && typeof input === 'object'
       ? String((input as Record<string, unknown>).command ?? (input as Record<string, unknown>).file_path ?? JSON.stringify(input))
       : String(input);
@@ -230,21 +240,38 @@ export function requestApproval(
     ...(tool === 'Bash' ? { suggestedRules: suggestRules(detail) } : {}),
     at: new Date().toISOString(),
     ...(denied ? { denied } : {}),
+    ...(questions ? { questions } : {}),
   };
-  const answer = new Promise<{ allow: boolean; reason?: string }>((resolve) => {
+  const answer = new Promise<Decision>((resolve) => {
     // Nothing waits on a denial, so it stays until the owner has seen it.
     const timer = denied ? undefined : setTimeout(() => decideApproval(approval.id, false, NO_ANSWER), APPROVAL_TIMEOUT);
     pending.set(approval.id, {
       approval,
-      resolve: (allow, reason) => {
+      resolve: (d) => {
         clearTimeout(timer);
-        resolve({ allow, reason });
+        resolve(d);
       },
     });
     bus.emit({ type: 'approval', approval });
   });
   return { approval, answer };
 }
+
+/** The questions of an AskUserQuestion call, or undefined if the input is not shaped like one. */
+function askedQuestions(input: unknown): AskQuestion[] | undefined {
+  const qs = (input as { questions?: unknown } | null)?.questions;
+  if (!Array.isArray(qs) || !qs.length) return undefined;
+  return qs.map((q: any) => ({
+    question: String(q?.question ?? ''),
+    ...(q?.header ? { header: String(q.header) } : {}),
+    multiSelect: q?.multiSelect === true,
+    options: Array.isArray(q?.options) ? q.options.map((o: any) => ({ label: String(o?.label ?? ''), ...(o?.description ? { description: String(o.description) } : {}) })) : [],
+  }));
+}
+
+/** What Claude Code runs after a yes: the input as asked, with the owner's answers to AskUserQuestion. */
+export const allowedInput = (input: unknown, answers?: Record<string, string>) =>
+  answers ? { ...(input as Record<string, unknown>), answers } : input;
 
 /**
  * Claude Code said no to a card on its own, without asking: a NEVER rule or auto
@@ -962,14 +989,14 @@ const TOOLS: Tool[] = [
       required: ['tool_name', 'input'],
     },
     run: async (a, ctx) => {
-      const { allow, reason } = await askApproval(ctx.subtask, String(a.tool_name), a.input);
+      const { allow, reason, answers } = await askApproval(ctx.subtask, String(a.tool_name), a.input);
       bus.emit({
         type: 'event',
         event: addEvent(ctx.subtask.id, 'status', allow ? `Godkänt av ${OWNER}.` : `Nekat${reason ? `: ${reason}` : '.'}`),
       });
       return JSON.stringify(
         allow
-          ? { behavior: 'allow', updatedInput: a.input }
+          ? { behavior: 'allow', updatedInput: allowedInput(a.input, answers) }
           : {
               behavior: 'deny',
               message:

@@ -25,6 +25,15 @@ export interface Approval {
    * run it again. The reason as Claude Code gave it.
    */
   denied?: string;
+  /** AskUserQuestion: the questions with their options, answered rather than allowed. */
+  questions?: AskQuestion[];
+}
+
+export interface AskQuestion {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  options: { label: string; description?: string }[];
 }
 
 /** What the browser hears about, pushed over the WebSocket as it happens. */

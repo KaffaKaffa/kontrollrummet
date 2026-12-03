@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Reac
 import { Linked } from './links.tsx';
 import { Lightbox } from './gallery.tsx';
 import { When } from './when.tsx';
-import { avatarUrl, awaitsReview, nameOf, post, reviewText, type AgentEvent, type Approval, type Role, type Subtask, type SubtaskStatus } from './api.ts';
+import { avatarUrl, awaitsReview, nameOf, post, reviewText, type AgentEvent, type Approval, type AskQuestion, type Role, type Subtask, type SubtaskStatus } from './api.ts';
 
 export const STATUS_LABEL: Record<SubtaskStatus, string> = {
   queued: 'I kö',
@@ -476,8 +476,102 @@ export function Composer({
   );
 }
 
+/** An agent's AskUserQuestion: each question with its options and a line of its own, answered in one go. */
+function QuestionsCard({ approval, role, team }: { approval: Approval & { questions: AskQuestion[] }; role?: Role; team: string }) {
+  const qs = approval.questions;
+  const [picked, setPicked] = useState<string[][]>(() => qs.map(() => []));
+  const [other, setOther] = useState<string[]>(() => qs.map(() => ''));
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const pick = (i: number, label: string, multi: boolean) =>
+    setPicked((p) => p.map((v, j) => (j !== i ? v : multi ? (v.includes(label) ? v.filter((l) => l !== label) : [...v, label]) : [label])));
+  const answerOf = (i: number) => [...picked[i], ...(other[i].trim() ? [other[i].trim()] : [])].join(', ');
+  const complete = qs.every((_, i) => answerOf(i));
+  const send = (allow: boolean) => async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await post(`/api/approvals/${approval.id}`, allow ? { allow, answers: Object.fromEntries(qs.map((q, i) => [q.question, answerOf(i)])) } : { allow, reason: 'Ingen svarade på frågan. Välj själv det rimligaste och säg vad du valde.' });
+    } catch (err) {
+      setError((err as Error).message);
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="approval">
+      <Avatar team={team} role={role} size="sm" />
+      <div className="approval-main">
+        <p>
+          <strong>{nameOf(role) ?? (approval.conversationId ? 'Gudfadern' : 'En agent')}</strong> frågar
+          {approval.subtaskId != null ? (
+            <>
+              {' '}
+              på <a href={`#/${team}/office/card/${approval.subtaskId}`}>kort #{approval.subtaskId}</a>
+            </>
+          ) : approval.conversationId ? (
+            <>
+              {' '}
+              i <a href={`#/gudfadern/${approval.conversationId}`}>samtal #{approval.conversationId}</a>
+            </>
+          ) : null}
+        </p>
+        {qs.map((q, i) => (
+          <fieldset key={i} className="question">
+            <legend>
+              {q.header && <span className="question-header">{q.header}</span>} {q.question}
+              {q.multiSelect && <span className="hint"> (välj flera)</span>}
+            </legend>
+            {q.options.map((o) => (
+              <label key={o.label} className="question-option">
+                <input
+                  type={q.multiSelect ? 'checkbox' : 'radio'}
+                  name={`${approval.id}-${i}`}
+                  checked={picked[i].includes(o.label)}
+                  onChange={() => pick(i, o.label, q.multiSelect === true)}
+                  disabled={busy}
+                />
+                <span>
+                  <strong>{o.label}</strong>
+                  {o.description && <span className="question-desc"> {o.description}</span>}
+                </span>
+              </label>
+            ))}
+            <input
+              type="text"
+              className="question-other"
+              placeholder={q.multiSelect ? 'Annat (läggs till)…' : 'Annat svar…'}
+              value={other[i]}
+              onChange={(e) => {
+                const v = e.target.value;
+                setOther((o) => o.map((x, j) => (j === i ? v : x)));
+                if (!q.multiSelect && v.trim()) setPicked((p) => p.map((x, j) => (j === i ? [] : x)));
+              }}
+              disabled={busy}
+            />
+          </fieldset>
+        ))}
+        <When at={approval.at} />
+        <div className="approval-actions">
+          <button type="button" className="btn btn-primary" onClick={send(true)} disabled={busy || !complete}>
+            Svara
+          </button>
+          <button type="button" className="btn" onClick={send(false)} disabled={busy}>
+            Svara inte
+          </button>
+        </div>
+        {error && <p className="approval-why">{error}</p>}
+      </div>
+    </div>
+  );
+}
+
 /** Something an agent wants to do that auto mode would not decide alone. */
 export function ApprovalCard({ approval, role, team }: { approval: Approval; role?: Role; team: string }) {
+  if (approval.questions?.length) return <QuestionsCard approval={approval as Approval & { questions: AskQuestion[] }} role={role} team={team} />;
+  return <ToolApprovalCard approval={approval} role={role} team={team} />;
+}
+
+function ToolApprovalCard({ approval, role, team }: { approval: Approval; role?: Role; team: string }) {
   const [busy, setBusy] = useState(false);
   const [always, setAlways] = useState(false);
   const [rules, setRules] = useState((approval.suggestedRules ?? []).join('\n'));
