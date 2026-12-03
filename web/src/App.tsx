@@ -1123,32 +1123,39 @@ function useNow(every = 30_000): Date {
 function UsageMeter({ usage, account }: { usage: Usage | null; account?: Account }) {
   const now = useNow();
   const windows = [
-    ['5 h', usage?.fiveHour],
-    ['Vecka', usage?.weekly],
+    ['5 h', usage?.fiveHour, 5 * 3600_000],
+    ['Vecka', usage?.weekly, 7 * 86_400_000],
   ] as const;
   const age = usage ? Math.round((now.getTime() - Date.parse(usage.seenAt)) / 60000) : null;
   return (
     <div className="usage" title={`${account ? `Konto: ${account.name}. ` : ''}${usage ? `Senast avläst för ${age} min sedan, när en agent körde.` : 'Ingen avläsning än. Den kommer med första agenten.'}`}>
-      {windows.map(([label, w]) => {
+      {windows.map(([label, w, span]) => {
         const at = w?.resetsAt ? new Date(w.resetsAt) : null;
         const left = at ? at.getTime() - now.getTime() : null;
         // Past its reset the figure is the old window's; the next agent run brings the new one.
         const reset = left != null && left <= 0;
         const pct = w && !reset ? Math.round(w.utilization * 100) : reset ? 0 : null;
         const level = pct == null ? '' : pct >= 90 ? 'usage-high' : pct >= 70 ? 'usage-mid' : '';
+        // Share of the window that has passed; unknown without a reset time or past it.
+        const time = left != null && !reset ? Math.min(1, Math.max(0, 1 - left / span)) : null;
+        const timePct = time == null ? null : Math.round(time * 100);
+        const spent = `${pct ?? 'okänt'} procent förbrukat${timePct == null ? '' : `, ${timePct} procent av fönstret har gått`}`;
         const when = at == null ? 'okänt' : reset ? 'återställd' : `${resetTime(at, now)} · om ${countdown(left!)}`;
         return (
           <div
             key={label}
             className={`usage-row ${level}`}
             role="meter"
-            aria-label={`${label}: ${pct ?? 'okänt'} procent, återställs ${when}`}
+            aria-label={`${label}: ${spent}, återställs ${when}`}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={pct ?? 0}
-            title={`${label}: ${pct ?? 'okänt'} procent, återställs ${at ? at.toLocaleString('sv-SE') : 'okänt'} (${when})`}
+            title={`${label}: ${spent}, återställs ${at ? at.toLocaleString('sv-SE') : 'okänt'} (${when})`}
           >
-            <i className="usage-ring" style={{ '--p': pct ?? 0 } as CSSProperties} />
+            <span className="usage-ring" style={{ '--p': pct ?? 0, '--t': time == null ? 0 : time * 100 } as CSSProperties}>
+              <i className="usage-ring-use" />
+              {time != null && <i className="usage-ring-time" />}
+            </span>
             <span className="usage-text">
               {label} <b className="num">{pct == null ? '–' : `${pct}%`}</b>
             </span>
