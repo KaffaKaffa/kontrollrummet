@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="sv"><meta charset="utf-8"><title>Kvotmätare med tid – skiss (kort 482)</title>
+<link rel="stylesheet" href="../web/src/tokens.css">
+<style>
+body{margin:0;padding:24px;font:14px/1.4 system-ui,sans-serif;background:#888;display:grid;gap:28px;max-width:1240px}
+h1{margin:0;font:700 16px system-ui;color:#fff}
+h2{margin:0 0 6px;font:600 12px system-ui;color:#fff}
+.theme{background:var(--color-bg-canvas);color:var(--color-fg-primary);border-radius:8px;padding:16px 20px}
+.theme.dark{color-scheme:dark}
+.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:18px 20px}
+.case{display:grid;gap:6px;align-content:start}
+.case h3{margin:0;font:600 12px system-ui;color:var(--color-fg-primary)}
+.case p{margin:0;font-size:11px;color:var(--color-fg-tertiary)}
+.bar{display:flex;gap:12px;align-items:center;padding:8px 12px;background:var(--color-bg-raised);border:1px solid var(--color-line-hairline);border-radius:8px;width:max-content}
+.row{display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:11px;color:var(--color-fg-tertiary)}
+.row b{color:var(--color-fg-secondary);font-weight:600;font-variant-numeric:tabular-nums}
+.row.mid{--usage-color:var(--color-state-warning)}
+.row.high{--usage-color:var(--color-state-danger)}
+.row{--usage-color:var(--color-state-success)}
+.zoom{zoom:3.5;padding:4px 6px}
+.narrow .text{display:none}
+/* Ring: 26 px outside, as today (.usage-ring). */
+.ring{position:relative;width:26px;height:26px;flex:none}
+/* Variant A: outer = usage (r 13..9), inner thin = time (r 7.5..5.5). */
+.A .o{position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--usage-color) calc(var(--p)*1%),var(--color-surface-4) 0);-webkit-mask:radial-gradient(circle,transparent 9px,#000 9.5px);mask:radial-gradient(circle,transparent 9px,#000 9.5px)}
+.A .t{position:absolute;inset:5.5px;border-radius:50%;background:conic-gradient(var(--color-brand-fill) calc(var(--t)*1%),var(--color-surface-4) 0);-webkit-mask:radial-gradient(circle,transparent 5.5px,#000 6px);mask:radial-gradient(circle,transparent 5.5px,#000 6px)}
+.A .no-t .t{display:none}
+/* Variant B: same ring as today (r 13..8). Time = shade under usage + tick. */
+.B .o{position:absolute;inset:0;border-radius:50%;background:conic-gradient(var(--usage-color) calc(var(--p)*1%),color-mix(in srgb,var(--color-brand-fill) 45%,var(--color-surface-4)) 0 calc(var(--t)*1%),var(--color-surface-4) 0);-webkit-mask:radial-gradient(circle,transparent 8px,#000 8.5px);mask:radial-gradient(circle,transparent 8px,#000 8.5px)}
+.B .no-t .o{background:conic-gradient(var(--usage-color) calc(var(--p)*1%),var(--color-surface-4) 0)}
+.B .tick{position:absolute;inset:0;transform:rotate(calc(var(--t)*3.6deg))}
+.B .tick::before{content:'';position:absolute;left:50%;top:-1px;width:2px;height:7px;margin-left:-1px;background:var(--color-fg-primary);border-radius:1px;box-shadow:0 0 0 1px var(--color-bg-raised)}
+.B .no-t .tick{display:none}
+.spec{background:var(--color-bg-canvas);color:var(--color-fg-primary);border-radius:8px;padding:16px 20px;font-size:12px}
+.spec h2{color:var(--color-fg-primary);font-size:13px}
+.spec table{border-collapse:collapse;width:100%;margin-bottom:10px}
+.spec td,.spec th{border-bottom:1px solid var(--color-line-hairline);padding:4px 8px;text-align:left;vertical-align:top}
+.spec code{font:11px ui-monospace,monospace}
+</style>
+<body>
+<h1>Kvotmätare med tid som gått – skiss för kort 482 (ersätter .usage-ring i toppen)</h1>
+<script>
+// [title, note, {5h:[usage%, time%|null, level, text]}, {week:[...]}]
+const C=[
+ ['1. Förbrukning före tiden (bra)','30 % förbrukat, 60 % av fönstret har gått',['5 h',30,60,''],['Vecka',22,45,'']],
+ ['2. Förbrukning efter tiden (illa)','50 % förbrukat när 20 % av fönstret har gått',['5 h',50,20,''],['Vecka',48,14,'']],
+ ['3. Lika med tiden','Förbrukning = tid (40 %, 65 %)',['5 h',40,40,''],['Vecka',65,65,'']],
+ ['4. 70 %-nivån (usage-mid)','72 % förbrukat; tid 50 % resp. 85 %',['5 h',72,50,'mid'],['Vecka',74,85,'mid']],
+ ['5. 90 %-nivån (usage-high)','93 % förbrukat; tid 85 % resp. 97 %',['5 h',93,85,'high'],['Vecka',91,97,'high']],
+ ['6. Okänd resetsAt','Ingen tidsmarkering, ringen som i dag',['5 h',38,null,''],['Vecka',74,null,'mid']],
+ ['7. Fönstret har passerat återställningen','Förbrukning visas som 0 % (som i dag), ingen tidsmarkering',['5 h',0,null,''],['Vecka',0,null,'']],
+ ['8. Ytterkanter','Start: 0 % förbrukat, 0 % tid. Slut: 100 % / 100 %',['5 h',0,0,''],['Vecka',100,100,'high']]
+];
+const row=(v,[l,p,t,lv],txt=true)=>`<div class="row ${lv} ${t==null?'no-t':''}" role="meter" aria-valuenow="${p}" aria-label="${l}: ${p} procent förbrukat${t==null?'':', '+t+' procent av fönstret har gått'}"><span class="ring" style="--p:${p};--t:${t??0}"><i class="o"></i>${v=='A'?'<i class="t"></i>':'<i class="tick"></i>'}</span>${txt?`<span class="text">${l} <b>${p}%</b></span>`:''}</div>`;
+const cases=(v,dark)=>`<div class="theme ${v} ${dark?'dark':''}"><div class="grid">${C.map(c=>`<div class="case"><h3>${c[0]}</h3><p>${c[1]}</p><div class="bar">${row(v,c[2])}${row(v,c[3])}</div><div class="bar zoom">${row(v,c[2],false)}${row(v,c[3],false)}</div></div>`).join('')}</div></div>`;
+const sec=(t,h)=>`<section><h2>${t}</h2>${h}</section>`;
+document.body.insertAdjacentHTML('beforeend',[
+ sec('Variant A – två spår: yttre ring = förbrukning (som i dag, men 4 px), inre tunn lila ring = tid – Ljust',cases('A',0)),
+ sec('Variant A – Mörkt',cases('A',1)),
+ sec('Variant B – en ring som i dag: lila nyans = tid som gått (ligger under), tydlig markör vid tidens slut – Ljust',cases('B',0)),
+ sec('Variant B – Mörkt',cases('B',1)),
+].join(''));
+</script>
+<section class="spec"><h2>Mått och regler (båda varianterna)</h2>
+<table>
+<tr><th>Element</th><th>Idag (.usage-ring)</th><th>Variant A</th><th>Variant B</th></tr>
+<tr><td>Yttermått</td><td>26 × 26 px</td><td>26 × 26 px</td><td>26 × 26 px</td></tr>
+<tr><td>Förbrukning</td><td>r 13→8 (5 px tjock), <code>--usage-color</code></td><td>yttre ring r 13→9 (4 px), samma färger</td><td>r 13→8 (5 px), samma färger, ligger ovanpå tidsnyansen</td></tr>
+<tr><td>Spår (tomt)</td><td><code>--color-surface-4</code></td><td>samma, båda ringarna</td><td>samma</td></tr>
+<tr><td>Tid</td><td>–</td><td>inre ring r 7.5→5.5 (2 px), <code>--color-brand-fill</code>, startar uppifrån och går medurs som förbrukningen; glapp 1.5 px mot yttre ringen</td><td>nyans: <code>color-mix(brand-fill 45%, surface-4)</code> från 0 till tid under förbrukningen, plus markör 2 × 7 px i <code>--color-fg-primary</code> med 1 px <code>--color-bg-raised</code> kant vid tidens slut</td></tr>
+<tr><td>Hål i mitten</td><td>16 px</td><td>11 px</td><td>16 px</td></tr>
+<tr><td>Färgnivåer</td><td colspan="3">&lt; 70 % <code>--color-state-success</code>, ≥ 70 % <code>--color-state-warning</code> (usage-mid), ≥ 90 % <code>--color-state-danger</code> (usage-high). Tiden byter aldrig färg.</td></tr>
+<tr><td>Tid, beräkning</td><td>–</td><td colspan="2"><code>t = clamp(1 − (resetsAt − nu) / fönster, 0, 1)</code>, fönster = 5 h resp. 7 dygn. Ingen resetsAt eller passerad återställning: ingen tidsmarkering (A: inre ringen visas inte, B: ingen nyans/markör).</td></tr>
+<tr><td>Text bredvid</td><td colspan="3">Oförändrad: etikett + förbrukning i %. Ingen siffra eller text för tiden.</td></tr>
+<tr><td>aria-label</td><td><code>5 h: 50 procent, återställs 18:40 · om 2 h 10 min</code></td><td colspan="2"><code>5 h: 50 procent förbrukat, 20 procent av fönstret har gått, återställs 18:40 · om 2 h 10 min</code><br>Okänd/passerad: <code>5 h: 38 procent förbrukat, återställs okänt</code> (utan tidsdelen). Samma text i <code>title</code>.</td></tr>
+</table>
+<p style="margin:0"><b>Rekommendation: variant A.</b> Två separata spår går att läsa av som två tal och jämföras med ögat (yttre längre än inre = före tiden dyr). I B måste man se var färgen slutar i förhållande till en nyans och en markör, och i läge "lika" döljs nyansen helt av förbrukningen. Priset för A är ett mindre hål (11 px) och en tunnare förbrukningsring (4 px); B ändrar ingenting i ringens mått.</p>
+</section>
+</body></html>
