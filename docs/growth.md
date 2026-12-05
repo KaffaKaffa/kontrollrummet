@@ -95,8 +95,8 @@ Konfigurationen läggs i `team.local.json`:
 ```
 
 - En timer varje minut kollar `at` och `days` mot lokal tid. `getMark("routine:" + team.id, routine.id)` och `setMark("routine:" + team.id, routine.id, datum)` gör att kortet skapas en gång per dag, även efter en omstart.
-- Kortet skapas med `submitTask(team.id, text, role)`, på samma sätt som felkollen.
-- Hoppa över dagen om förra dagens kort från samma rutin fortfarande ligger på Behöver dig. Annars växer högen när ägaren är bortrest.
+- Kortet skapas med ``submitTask(team.id, `${routine.title}\n\n${routine.text}`, routine.role)``, på samma sätt som felkollen. `submitTask` tar korttiteln från första raden i texten, så rutinens titel måste stå först.
+- Hoppa över dagen om något tidigare kort från samma rutin fortfarande ligger på Behöver dig, inte bara gårdagens. Annars växer högen när ägaren är bortrest.
 - Respektera kvotstoppet och gränsen för samtidiga agenter, som schemaläggaren redan gör.
 - `server/project.ts` sparar och validerar `routines` i `team.local.json`, med en `cleanRoutines` byggd som `cleanMonitors`. Typen `RoutineConfig` läggs i `server/roles.ts` bredvid `MonitorConfig`.
 
@@ -216,7 +216,7 @@ Publicering direkt till plattformarna ingår inte. Automatiska inlägg och svar 
 - **Personuppgifter in i kontrollrummet:** en felskriven SQL-fråga kan hämta kundrader. Skyddet i `metrics.ts`, en databasanvändare som bara får läsa en vy med sammanräknade tal, och `http` före rå `sql`.
 - **Nycklar med för mycket rätt:** Stripe-nyckeln ska vara restricted med läsrätt, och "Testa källan" varnar annars.
 - **Siffror som inte stämmer med betaltjänsten** (tidszoner, valutor, årsplaner).
-- **Granskningstid:** högst tre utkast om dagen, ett blogginlägg i veckan, och rutinen hoppar över dagen när förra kortet ligger kvar.
+- **Granskningstid:** högst tre utkast om dagen, ett blogginlägg i veckan, och rutinen hoppar över dagen så länge något tidigare kort från den ligger på Behöver dig.
 - **Plattformsregler och marknadsföringslagen:** inga svar som låtsas vara neutrala, inga kalla utskick, e-post bara till dem som har samtyckt. Fråga juristen innan e-post till kunder byggs.
 
 ## Ordning
@@ -233,5 +233,5 @@ Publicering direkt till plattformarna ingår inte. Automatiska inlägg och svar 
 
 - Rollen läses med `parseRole` utan fel, och `npm run check:public` är rent.
 - Affärsläget: mot Stripes testläge och en lokal databas med påhittade användare i tre planer ger `/api/teams/<id>/metrics` rätt antal per plan och rätt MRR. En `sql`-fråga med `email` eller `update` nekas. En omstart hämtar inte två gånger samma dag.
-- Rutiner: en rutin med `at` en minut fram skapar exakt ett kort, även efter en omstart, och inget när förra kortet ligger på Behöver dig.
+- Rutiner: en rutin med `at` en minut fram skapar exakt ett kort, även efter en omstart, med rutinens titel, och inget så länge något tidigare kort från rutinen ligger på Behöver dig, inte heller ett som är äldre än gårdagens.
 - Till sist: ägaren ser registrerade användare och betalande per plan för varje SaaS-app i produktion på startsidan.
