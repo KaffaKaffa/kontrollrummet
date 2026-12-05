@@ -15,7 +15,7 @@ Målet är att kontrollrummet ska göra det som tjänster som HeyCatch gör: ta 
 1. En agent som äger marknadsföringen: `library/roles/growth.md` (utkast finns).
 2. Kort som skapas på ett schema för vilken agent som helst, inte bara bug-agenten vid nya fel.
 3. Mätvärden för marknadsföring som agenten kan läsa.
-4. Ett ställe där godkända utkast samlas, redo att klistra in.
+4. En sida per projekt där utkast, kampanjer, trådar, statistik och experiment samlas.
 
 ## Steg 1: rollen
 
@@ -73,11 +73,43 @@ Lägg till typer av poster under Infrastruktur som agenten kan läsa med de verk
 
 Agenten läser bara och skriver ingenting. Saknas en källa föreslår den posten med `suggest_infra`.
 
-## Steg 4: godkända utkast
+## Steg 4: sidan Tillväxt
 
-Ett godkänt utkast ska vara lätt att använda:
-- Spara det som en händelse på kortet (som bilder), med en knapp som kopierar texten.
-- Senare: en vy "Att publicera" i Inkorgen med godkända utkast per kanal, som bockas av när de har gått ut.
+Ett eget ställe per projekt där allt som rör marknadsföringen samlas, så att det inte ligger utspritt på kort som stängs. Det blir en flik i toppraden bredvid Kontoret, Planer och Releases. Fliken syns när projektet har en agent med rollen Tillväxt, på samma sätt som Releases syns med `hasReleases`.
+
+### Det som visas
+
+| Del | Innehåll |
+|---|---|
+| **Översikt** | Den godkända positioneringen, målet just nu (till exempel "100 aktiva användare till mars"), några nyckeltal med trend och de närmaste sakerna som väntar på ägaren. |
+| **Utkast** | Allt agenten har skrivit, per kanal (blogg, Instagram, TikTok, LinkedIn, X, Reddit, nyhetsbrev, butikstext), med status: *förslag*, *godkänt*, *publicerat* eller *kastat*. Ett godkänt utkast har en kopieringsknapp och en knapp för att markera det som publicerat, med länk till inlägget. Bilder och manus ligger med. |
+| **Kampanjer** | Namn, mål, period, kanaler och budskap, de utkast som hör till och resultatet efteråt. En kampanj kan vara en lansering, en ny funktion eller en säsong. |
+| **Trådar** | Diskussioner där målgruppen pratar, med länk, varför de passar och ett förslag på svar. Ägaren markerar dem som *svarat* eller *hoppa över*. |
+| **Statistik** | Mätvärden per källa under Infrastruktur (Search Console, butikerna, webbanalys) över tid, och en markering när ett utkast publicerades eller en kampanj startade, så att man ser vad som gjorde skillnad. |
+| **Experiment** | Hypotes, vad som mäts, slutdatum och slutsats. Ett avslutat experiment sparas som lärdom. |
+
+Längre planer, till exempel en lanseringsplan, kan bli en plan under Planer, kopplad till en kampanj, i stället för att bygga en egen planvy.
+
+### Data
+
+- Allt sparas lokalt i kontrollrummets SQLite (`server/db.ts`) per projekt, aldrig i repot. Utkast och kampanjer gäller ett visst projekt, och repot är publikt.
+- Nya tabeller: `growth_drafts`, `growth_campaigns`, `growth_threads`, `growth_metrics` och `growth_experiments`, alla med `team`.
+- En ny modul `server/growth.ts` och routes i `server/main.ts` under `/api/teams/<id>/growth`, på samma sätt som `/releases`. Ändringar går ut över `/api/live`, så att sidan uppdateras medan agenten arbetar.
+- En ny vy `web/src/growth.tsx` och vyn `growth` i routern i `App.tsx`.
+
+### Verktyg för agenten
+
+Agenten skriver till sidan med nya verktyg i `server/mcp.ts`, som bara rollen Tillväxt får:
+- `save_draft`: kanal, text, bilder, kampanj och kort.
+- `save_thread`: länk, sammanfattning och förslag på svar.
+- `record_metric`: källa, nyckeltal, värde och period.
+- `save_campaign` och `save_experiment`.
+
+Det dagliga kortet sparar då utkasten på sidan och slutar med ett kort `needs-you` som pekar dit ("5 nya utkast och 3 trådar väntar under Tillväxt"), i stället för att räkna upp allt i frågan. Agenten ändrar aldrig status till *publicerat*. Det gör bara ägaren.
+
+### I Inkorgen
+
+Inkorgen visar en rad per projekt med det som väntar under Tillväxt (antal utkast att granska och trådar att svara i), med länk till sidan. Det ersätter vyn "Att publicera".
 
 Publicering direkt till plattformarna ingår inte. Automatiska inlägg och svar på Reddit, X och liknande bryter ofta mot deras regler och skadar förtroendet. Om det någon gång läggs till, ska det bara gälla projektets egna konton och egna inlägg (till exempel en schemalagd post via plattformens officiella API), aldrig svar i andras trådar.
 
@@ -89,6 +121,7 @@ Publicering direkt till plattformarna ingår inte. Automatiska inlägg och svar 
 ## Ordning
 
 1. Rollen (klar som utkast). Prova den för hand på ett projekt i en vecka.
-2. Rutinerna (`server/routines.ts`, `project.ts`, inställningsvyn).
-3. Search Console och butiksstatistik som källor.
-4. Vyn "Att publicera".
+2. Sidan Tillväxt med utkast och trådar, och verktygen `save_draft` och `save_thread`. Det ger mest nytta direkt, även utan schema.
+3. Rutinerna (`server/routines.ts`, `project.ts`, inställningsvyn).
+4. Kampanjer och experiment på sidan.
+5. Search Console och butiksstatistik som källor, och statistiken på sidan.
