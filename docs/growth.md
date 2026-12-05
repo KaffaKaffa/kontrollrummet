@@ -96,16 +96,44 @@ Ett bibliotek per projekt med material som agenten och ägaren kan använda igen
 - **Det som hamnar där:** bilder från `generate_image` och illustratören, skärmdumpar som agenten tar med Playwright, klipp och manus från videoproducenten, projektets logga och sådant ägaren laddar upp själv (dra och släpp på sidan).
 - **Varje fil har:** en titel, en beskrivning av vad den visar, taggar (till exempel *funktion: export*, *mörkt läge*, *lansering*), format och storlek, var den kommer ifrån (kort, konsult eller uppladdning), var den har använts (vilka utkast) och om den är *godkänd att använda*. Agenten använder bara godkända filer i utkast som ska ut.
 - **Sök och filtrera** på taggar, typ och kampanj. En fil kan dras till ett utkast eller en kampanj på sidan.
-- **Lagring:** filerna i `~/.control-room/media/<team>/` (som `IMAGES_DIR` för bilderna i dag), och uppgifterna i tabellen `growth_media`. Aldrig i repot. Ska en bild in i appen eller på webben kopieras den till worktreen i en PR, som `save_to` i `generate_image` redan gör.
+- **Lagring:** enligt projektets val (se *Var innehållet sparas* nedan): lokalt i `~/.control-room/growth/<team>/media/`, eller i projektets repo under `marketing/media/`. Ska en bild in i själva appen eller på webbplatsen kopieras den dit i en PR, som `save_to` i `generate_image` redan gör.
 - **Verktyg för agenten:** `search_media` (hitta det som finns före du tar fram nytt), `save_media` (spara en fil från kortet eller worktreen med titel och taggar) och `attach_media` (koppla en fil till ett utkast). Rollen får regeln: *sök i mediebanken först*.
 - **Rättigheter:** varje fil har en rad om ursprung och licens (egen, AI-genererad med modell, köpt från en bildbank). Material med personer som går att känna igen kräver att ägaren har markerat att samtycke finns.
 - **Storlek:** visa hur mycket banken tar på disken, och föreslå att stora klipp som inte har använts på länge tas bort. Det är ägaren som tar bort dem.
 
 Längre planer, till exempel en lanseringsplan, kan bli en plan under Planer, kopplad till en kampanj, i stället för att bygga en egen planvy.
 
-### Data
+### Var innehållet sparas
 
-- Allt sparas lokalt i kontrollrummets SQLite (`server/db.ts`) per projekt, aldrig i repot. Utkast och kampanjer gäller ett visst projekt, och repot är publikt.
+Innehållet hör till projektet, inte till kontrollrummet. Därför väljer man per projekt, under Projektinställningar → Tillväxt, var det ska ligga:
+
+- **Lokalt:** i `~/.control-room/growth/<team>/` på den här datorn. Inget hamnar i git. Det är förvalet för projekt vars repo är publikt, och för den som bara vill prova.
+- **I projektets repo:** i en mapp i projektets eget repo (förval `marketing/`, går att ändra), versionerat och pushat som allt annat. Då följer innehållet med repot, andra i projektet ser det och historiken finns kvar.
+
+Valet sparas i `team.local.json` (`"growthStorage": { "mode": "repo", "dir": "marketing" }`). Inget innehåll hamnar någonsin i kontrollrummets eget repo, bara i projektets.
+
+**Filerna i repot** är vanliga textfiler, så att de går att läsa och ändra även utan kontrollrummet:
+
+```
+marketing/
+  positioning.md
+  campaigns/<slug>.md          kampanj: front matter (mål, period, kanaler, status) + budskap och resultat
+  drafts/<datum>-<kanal>-<slug>.md   utkast: front matter (kanal, status, kampanj, media, publicerad-länk) + texten
+  experiments/<slug>.md
+  media/                       bilder och klipp
+  media/index.json             titel, beskrivning, taggar, ursprung, licens, godkänd, använd i
+```
+
+- **Trådar och mätvärden ligger alltid lokalt.** Trådar handlar om andra människors inlägg och blir inaktuella fort. Mätvärden kan hämtas igen från källan när som helst.
+- **Kastade utkast** tas bort från repot i nästa commit, så att mappen inte fylls med skräp. De finns kvar i git-historiken.
+- **Stora filer:** klipp över en gräns (förval 20 MB) läggs med Git LFS om repot använder det. Annars sparas de lokalt och `media/index.json` pekar på dem med en markering om att filen bara finns på den här datorn.
+- **Hur det kommer in i repot:** det dagliga kortet arbetar redan i en worktree och öppnar en PR. Nya utkast, media och kampanjfiler följer med i den. Det du ändrar på sidan (godkänner, kastar, markerar som publicerat) skrivs till samma filer och samlas i en egen branch, `growth/content`, med en stående PR som du mergar när du vill. Så hamnar inget direkt på basbranchen utan granskning.
+- **Varning för publika repon:** om projektets repo är publikt och man väljer *I projektets repo*, visar inställningen en tydlig varning om att utkast, planer och kampanjer blir synliga för alla innan de är publicerade.
+- **Byta läge** går att göra i efterhand: kontrollrummet flyttar innehållet åt rätt håll, i en PR när det går till repot.
+
+### Data i kontrollrummet
+
+- SQLite (`server/db.ts`) är ett index för sidan, så att sökning, filter och statistik går snabbt. I läget *I projektets repo* är filerna källan, och indexet byggs om från dem när de ändras (till exempel efter en merge eller en pull).
 - Nya tabeller: `growth_drafts`, `growth_campaigns`, `growth_threads`, `growth_metrics`, `growth_experiments` och `growth_media`, alla med `team`.
 - En ny modul `server/growth.ts` och routes i `server/main.ts` under `/api/teams/<id>/growth`, på samma sätt som `/releases`. Ändringar går ut över `/api/live`, så att sidan uppdateras medan agenten arbetar.
 - En ny vy `web/src/growth.tsx` och vyn `growth` i routern i `App.tsx`.
