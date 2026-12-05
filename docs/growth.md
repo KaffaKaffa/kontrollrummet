@@ -1,29 +1,31 @@
-# Tillväxt i kontrollrummet: plan
+# Tillväxt och försäljning i kontrollrummet: plan
 
-Målet är att kontrollrummet ska göra det som tjänster som HeyCatch gör: ta fram dagliga utkast för marknadsföring, granska landningssidor och butikssidor, och hitta var målgruppen pratar. Skillnaden är att det körs på våra egna konton och att inget går ut utan att ägaren har godkänt det.
+Målet är fler betalande kunder i de SaaS-appar som redan är i produktion, och en aktuell bild av hur många användare som finns per plan. Kontrollrummet ska göra det som tjänster som HeyCatch gör (dagliga utkast för marknadsföring, granskning av landningssidor och butikssidor, trådar där målgruppen pratar), men med försäljningen i centrum: siffrorna först, sedan det steg i tratten som läcker mest. Allt körs på våra egna konton, och inget går ut utan att ägaren har godkänt det.
 
 ## Vad som redan finns
 
-- **Konsulter:** marknadsförare, SEO, ASO, copywriter, illustratör och videoproducent (`library/consultants/`).
-- **Releases:** butikssidorna och versionerna i App Store, Google Play och Microsoft Store.
-- **Infrastruktur:** en lista med källor per projekt, med inloggningar och `suggest_infra`.
+- **Konsulter:** marknadsförare, SEO, ASO, copywriter, ekonom, UX-researcher, jurist, översättare, illustratör och videoproducent (`library/consultants/`).
+- **Releases:** butikssidorna, versionerna och recensionerna i App Store, Google Play och Microsoft Store.
+- **Infrastruktur:** poster per projekt (`InfraItem` i `server/roles.ts`) med inloggningar, nycklar i nyckelringen, `suggest_infra` och ett valfritt `monitor` för felkollen.
 - **Inkorgen och `needs-you` med `options`:** godkännanden med ett klick.
-- **Felkollen** (`server/monitors.ts`): ett schema som skapar kort med `submitTask`. Det är mönstret som rutinerna ska följa.
+- **Felkollen** (`server/monitors.ts`): hämtar på ett schema, har "Testa" (`testMonitors`) och skapar kort med `submitTask`. Det är mönstret för både mätvärden och rutiner.
 
 ## Vad som saknas
 
-1. En agent som äger marknadsföringen: `library/roles/growth.md` (utkast finns).
-2. Kort som skapas på ett schema för vilken agent som helst, inte bara bug-agenten vid nya fel.
-3. Mätvärden för marknadsföring som agenten kan läsa.
-4. En sida per projekt där utkast, kampanjer, trådar, statistik och experiment samlas.
+1. Siffror om affären: registrerade användare per plan, betalande, intäkt, tratten och uppsägningar, per projekt och för alla projekt tillsammans.
+2. En agent som äger försäljningen och marknadsföringen: `library/roles/growth.md`.
+3. Kort som skapas på ett schema för vilken agent som helst, inte bara bug-agenten vid nya fel.
+4. En sida per projekt där affärsläget, utkast, kampanjer, trådar, statistik och experiment samlas.
 
 ## Steg 1: rollen
 
-`library/roles/growth.md`, `kind: app`, `worktree: true` (blogginlägg blir PR:er), `mcp: playwright` (granska sidor).
+`library/roles/growth.md`, `kind: app`, `worktree: true` (blogginlägg och e-postmallar blir PR:er), `mcp: playwright` (granska sidor och vägen fram till betalningen).
 
-- Den läser in sig och skriver en positionering som ägaren godkänner och som sparas med `save_note`.
-- Det dagliga kortet består av uppföljning, ett blogginlägg, två eller tre utkast för sociala medier, trådar där målgruppen pratar och en granskning. Det slutar med ett `needs-you` där utkasten är numrerade.
-- Den publicerar, postar och svarar aldrig själv.
+- Målet är betalande kunder som stannar, inte trafik. Den läser in sig, går igenom vägen en ny kund tar och skriver en positionering som ägaren godkänner.
+- Det dagliga kortet: uppföljning av affärsläget, **dagens hävstång** (det steg i tratten som läcker mest och en konkret åtgärd), två eller tre utkast för sociala medier, trådar och en granskning (landningssida, prissida och uppgradering, butikssidor eller teknisk SEO). Det slutar med ett `needs-you` där utkasten är numrerade.
+- Ett blogginlägg i veckan, inte varje dag. Det dagliga kortet ska gå att granska på några minuter.
+- E-post till kunderna (välkomstbrev, onboarding, provperioden tar slut, vinna tillbaka) skrivs som utkast eller som PR i mallarna. Den skickar aldrig.
+- Den läser bara sammanräknade tal, aldrig enskilda kunder, och ändrar aldrig priser eller planer.
 
 Rollen fungerar redan nu: lägg till den i ett projekt och ge den ett kort som heter "Dagens tillväxt" för hand.
 
@@ -31,7 +33,49 @@ Kvar att göra:
 - Porträtt (`library/avatars/growth.png`, ritas från `look`) och en 3D-karaktär i `library/characters/manifest.json`.
 - `generate_image` gäller i dag bara `lead` och `designer`. Agenten frågar illustratören i stället. Det räcker tills vidare.
 
-## Steg 2: rutiner (kort på schema)
+## Steg 2: affärsläget
+
+Det här kommer först, eftersom inget av det andra går att utvärdera utan siffror.
+
+### Källor
+
+Ett nytt fält på `InfraItem`, bredvid `monitor`:
+
+```ts
+/** Business numbers read on a schedule; aggregates only, never single customers. */
+metrics?: InfraMetrics;
+
+type InfraMetrics =
+  | { type: 'stripe'; secret: string }            // restricted key, read-only, in the keychain
+  | { type: 'paddle'; secret: string }
+  | { type: 'revenuecat'; projectId: string; secret: string } // app subscriptions
+  | { type: 'sql'; driver: 'postgres' | 'mysql' | 'sqlite' | 'mssql'; secret: string; queries: Record<string, string> }
+  | { type: 'http'; url: string; secret?: string }   // the app's own stats endpoint, JSON
+  | { type: 'searchConsole'; site: string }
+  | { type: 'appStoreConnect' } | { type: 'googlePlay' }
+  | { type: 'plausible' | 'posthog' | 'ga4'; site: string; secret: string };
+```
+
+- **Stripe, Paddle, RevenueCat:** prenumerationer per plan, MRR, nya, uppsagda och provperioder som löper ut. Nyckeln är en *restricted key* med bara läsrätt, i nyckelringen.
+- **`sql`:** för appar där planen bara finns i den egna databasen. Frågorna står i posten och returnerar sammanräknade rader, till exempel `select plan, count(*) from users group by plan`. Databasanvändaren får bara läsa, helst bara en vy med sammanräknade tal. Servern vägrar frågor som inte börjar med `select` eller `with`, och kolumner som heter till exempel `email` eller `name`.
+- **`http`:** det enklaste för appar vi själva äger: en skyddad endpoint i appen som returnerar `{ plans: [{ plan, users, paying }], signups7d, activated7d, mrr }`. Rekommenderas, eftersom appen själv vet vad "aktiverad" betyder.
+
+### Hämtning och lagring
+
+- En ny modul `server/metrics.ts`, byggd som `monitors.ts`, hämtar en gång i timmen (inställbart) och sparar en ögonblicksbild per dag och källa i `growth_metrics(team, source, metric, dimension, value, at)`, där `dimension` till exempel är planens namn.
+- Trender räknas ur ögonblicksbilderna, så historiken börjar den dag källan läggs in. Stripe kan fylla i bakåt, de andra inte.
+- MRR räknas som betaltjänsten gör: årsplaner delas på tolv, och valutan visas.
+- Agenterna läser talen med ett nytt verktyg `get_metrics` i `server/mcp.ts` (projekt, period, mått), så att de inte själva behöver nycklarna eller databasen.
+- En knapp "Testa källan" som för felkollen. Den varnar om en Stripe-nyckel kan skriva.
+- Bara sammanräknade tal lämnar källan. Inga e-postadresser, namn eller kundrader sparas i kontrollrummet eller skickas till konsulter. Siffrorna ligger alltid lokalt i `~/.control-room/state.db`, aldrig i ett repo.
+
+### Visning
+
+- **Per projekt:** första delen på sidan Tillväxt (se steg 5) är **Affärsläget**: en tabell per plan (användare, betalande, förändring 7 och 30 dagar), MRR med kurva, tratten (besök, registrerade, aktiverade, betalande) med andel per steg, provperioder som löper ut de närmaste 7 dagarna och uppsägningar.
+- **Portfölj:** en ruta överst på startsidan med en rad per projekt som har källor: betalande, MRR, förändring 30 dagar och en liten kurva, och summan. Ett klick går till projektets Affärsläget.
+- **Händelser:** första betalande kunden, en ny rekordmånad eller en topp i uppsägningar blir en rad i Inkorgen, inte ett kort.
+
+## Steg 3: rutiner (kort på schema)
 
 En ny modul, `server/routines.ts`, byggd som `monitors.ts`.
 
@@ -50,39 +94,39 @@ Konfigurationen läggs i `team.local.json`:
 ]
 ```
 
-- En timer varje minut kollar `at` och `days` mot lokal tid. `setMark("routine:<team>:<id>", "<datum>")` gör att kortet skapas en gång per dag, även efter en omstart.
+- En timer varje minut kollar `at` och `days` mot lokal tid. `getMark("routine:" + team.id, routine.id)` och `setMark("routine:" + team.id, routine.id, datum)` gör att kortet skapas en gång per dag, även efter en omstart.
 - Kortet skapas med `submitTask(team.id, text, role)`, på samma sätt som felkollen.
 - Hoppa över dagen om förra dagens kort från samma rutin fortfarande ligger på Behöver dig. Annars växer högen när ägaren är bortrest.
 - Respektera kvotstoppet och gränsen för samtidiga agenter, som schemaläggaren redan gör.
-- `server/project.ts` behöver spara och validera `routines` i `team.local.json`, med en `cleanRoutines` byggd som `cleanMonitors`. Typen läggs i `server/roles.ts` bredvid `MonitorConfig`.
+- `server/project.ts` sparar och validerar `routines` i `team.local.json`, med en `cleanRoutines` byggd som `cleanMonitors`. Typen `RoutineConfig` läggs i `server/roles.ts` bredvid `MonitorConfig`.
 
 I gränssnittet: en lista under Projektinställningar → Projektet (eller en egen flik "Rutiner") med roll, tid, dagar, text, en knapp för att köra rutinen nu och en för att pausa den.
 
-Rutinerna är generella. Samma mekanism kan ge ekonomen en månadsrapport eller arkitekten en veckogenomgång.
+Rutinerna är generella. Samma mekanism ger **Veckans affärsläge**: ett kort på måndagar som jämför alla SaaS-projekt och föreslår var veckans insats gör mest nytta, och kan ge ekonomen en månadsrapport eller arkitekten en veckogenomgång.
 
-## Steg 3: mätvärden
-
-Lägg till typer av poster under Infrastruktur som agenten kan läsa med de verktyg som redan är inloggade:
+## Steg 4: fler källor
 
 | Källa | Hur | Vad |
 |---|---|---|
 | Google Search Console | `gcloud` / Search Console API | klick, visningar och position per sida och sökord |
-| App Store Connect | befintliga nycklar från Releases | visningar av produktsidan, nedladdningar, konvertering |
+| App Store Connect | befintliga nycklar från Releases | visningar av produktsidan, nedladdningar, konvertering, recensioner |
 | Google Play Console | befintliga nycklar från Releases | samma sak |
-| Webbanalys (Plausible, GA4, PostHog) | API-nyckel i nyckelringen | besök, källor, registreringar |
+| RevenueCat | API-nyckel i nyckelringen | prenumerationer i apparna |
+| Webbanalys (Plausible, GA4, PostHog) | API-nyckel i nyckelringen | besök, källor, registreringar: första steget i tratten |
 
-Agenten läser bara och skriver ingenting. Saknas en källa föreslår den posten med `suggest_infra`.
+Alla läggs som `metrics` på en post under Infrastruktur. Agenten läser bara. Saknas en källa föreslår den posten med `suggest_infra`.
 
-## Steg 4: sidan Tillväxt
+## Steg 5: sidan Tillväxt
 
-Ett eget ställe per projekt där allt som rör marknadsföringen samlas, så att det inte ligger utspritt på kort som stängs. Det blir en flik i toppraden bredvid Kontoret, Planer och Releases. Fliken syns när projektet har en agent med rollen Tillväxt, på samma sätt som Releases syns med `hasReleases`.
+Ett eget ställe per projekt där allt som rör marknadsföringen samlas, så att det inte ligger utspritt på kort som stängs. Det blir en flik i toppraden bredvid Kontoret, Planer och Releases. Fliken syns när projektet har en källa med `metrics` eller en agent med rollen Tillväxt, på samma sätt som Releases syns med `hasReleases`. Första delen är Affärsläget (steg 2).
 
 ### Det som visas
 
 | Del | Innehåll |
 |---|---|
+| **Affärsläget** | Användare och betalande per plan, MRR, tratten, provperioder och uppsägningar (steg 2). |
 | **Översikt** | Den godkända positioneringen, målet just nu (till exempel "100 aktiva användare till mars"), några nyckeltal med trend och de närmaste sakerna som väntar på ägaren. |
-| **Utkast** | Allt agenten har skrivit, per kanal (blogg, Instagram, TikTok, LinkedIn, X, Reddit, nyhetsbrev, butikstext), med status: *förslag*, *godkänt*, *publicerat* eller *kastat*. Ett godkänt utkast har en kopieringsknapp och en knapp för att markera det som publicerat, med länk till inlägget. Bilder och manus ligger med. |
+| **Utkast** | Allt agenten har skrivit, per kanal (blogg, Instagram, TikTok, LinkedIn, X, Reddit, nyhetsbrev, e-post till kunder, butikstext), med status: *förslag*, *godkänt*, *publicerat* eller *kastat*. Ett godkänt utkast har en kopieringsknapp och en knapp för att markera det som publicerat, med länk till inlägget. Bilder och manus ligger med. |
 | **Kampanjer** | Namn, mål, period, kanaler och budskap, de utkast som hör till och resultatet efteråt. En kampanj kan vara en lansering, en ny funktion eller en säsong. |
 | **Trådar** | Diskussioner där målgruppen pratar, med länk, varför de passar och ett förslag på svar. Ägaren markerar dem som *svarat* eller *hoppa över*. |
 | **Statistik** | Mätvärden per källa under Infrastruktur (Search Console, butikerna, webbanalys) över tid, och en markering när ett utkast publicerades eller en kampanj startade, så att man ser vad som gjorde skillnad. |
@@ -154,16 +198,40 @@ Inkorgen visar en rad per projekt med det som väntar under Tillväxt (antal utk
 
 Publicering direkt till plattformarna ingår inte. Automatiska inlägg och svar på Reddit, X och liknande bryter ofta mot deras regler och skadar förtroendet. Om det någon gång läggs till, ska det bara gälla projektets egna konton och egna inlägg (till exempel en schemalagd post via plattformens officiella API), aldrig svar i andras trådar.
 
+## Mer för försäljningen
+
+- **Prissidan och uppgraderingen** granskas i rotationen, med Playwright fram till betalningen (utan att betala, och i testmiljön när den finns).
+- **Uppsägningsskäl och recensioner:** agenten sammanfattar butiksrecensioner (från Releases) och svaren i appens uppsägningsformulär, om ett sådant finns, som teman med antal. Det blir underlag för dagens hävstång.
+- **Kataloger och lanseringar:** en engångsrutin per projekt med en checklista (Product Hunt, AlternativeTo, G2, Capterra, branschkataloger, sidor av typen "alternativ till X") som utkast som ägaren skickar in.
+- **Kalla utskick till företag** ingår inte. Listor med kontaktpersoner är personuppgifter, så det kräver ett eget beslut och juristens underlag först.
+
 ## Kostnad
 
-- Ett dagligt kort på Sonnet, med några frågor till konsulter. Varje konsultfråga kostar API-pengar hos leverantören. Ge rutinen en egen dagsgräns för konsulter, som Copilot-gränsen per kort och dag.
+- Ett dagligt kort på Sonnet, med några frågor till konsulter, och ett veckokort. Varje konsultfråga kostar API-pengar hos leverantören. Ge rutinen en egen dagsgräns för konsulter, som Copilot-gränsen per kort och dag.
+- Hämtningen av mätvärden kostar inget utöver API-anropen mot källorna.
 - Börja med text och stillbilder. Video är dyrt och kräver mest av ägaren att granska.
+
+## Risker
+
+- **Personuppgifter in i kontrollrummet:** en felskriven SQL-fråga kan hämta kundrader. Skyddet i `metrics.ts`, en databasanvändare som bara får läsa en vy med sammanräknade tal, och `http` före rå `sql`.
+- **Nycklar med för mycket rätt:** Stripe-nyckeln ska vara restricted med läsrätt, och "Testa källan" varnar annars.
+- **Siffror som inte stämmer med betaltjänsten** (tidszoner, valutor, årsplaner).
+- **Granskningstid:** högst tre utkast om dagen, ett blogginlägg i veckan, och rutinen hoppar över dagen när förra kortet ligger kvar.
+- **Plattformsregler och marknadsföringslagen:** inga svar som låtsas vara neutrala, inga kalla utskick, e-post bara till dem som har samtyckt. Fråga juristen innan e-post till kunder byggs.
 
 ## Ordning
 
-1. Rollen (klar som utkast). Prova den för hand på ett projekt i en vecka.
-2. Sidan Tillväxt med utkast och trådar, och verktygen `save_draft` och `save_thread`. Det ger mest nytta direkt, även utan schema.
-3. Rutinerna (`server/routines.ts`, `project.ts`, inställningsvyn).
-4. Mediebanken, med uppladdning, taggar och `search_media`, `save_media` och `attach_media`.
-5. Kampanjer och experiment på sidan.
-6. Search Console och butiksstatistik som källor, och statistiken på sidan.
+1. Rollen (klar). Prova den för hand på ett projekt i en vecka.
+2. Affärsläget: `InfraMetrics`, `server/metrics.ts` med `stripe`, `http` och `sql`, `get_metrics`, delen Affärsläget på sidan Tillväxt och portföljrutan på startsidan. Skissas av designern först.
+3. Utkast och trådar på sidan Tillväxt, med `save_draft` och `save_thread`, inklusive e-post till kunder.
+4. Rutinerna (`server/routines.ts`, `project.ts`, inställningsvyn), med det dagliga kortet och Veckans affärsläge.
+5. Fler källor: Search Console, butikerna, RevenueCat och webbanalys.
+6. Mediebanken, med uppladdning, taggar och `search_media`, `save_media` och `attach_media`.
+7. Kampanjer och experiment på sidan.
+
+## Verifiering
+
+- Rollen läses med `parseRole` utan fel, och `npm run check:public` är rent.
+- Affärsläget: mot Stripes testläge och en lokal databas med påhittade användare i tre planer ger `/api/teams/<id>/metrics` rätt antal per plan och rätt MRR. En `sql`-fråga med `email` eller `update` nekas. En omstart hämtar inte två gånger samma dag.
+- Rutiner: en rutin med `at` en minut fram skapar exakt ett kort, även efter en omstart, och inget när förra kortet ligger på Behöver dig.
+- Till sist: ägaren ser registrerade användare och betalande per plan för varje SaaS-app i produktion på startsidan.
