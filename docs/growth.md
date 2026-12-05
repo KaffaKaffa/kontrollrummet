@@ -87,13 +87,26 @@ Ett eget ställe per projekt där allt som rör marknadsföringen samlas, så at
 | **Trådar** | Diskussioner där målgruppen pratar, med länk, varför de passar och ett förslag på svar. Ägaren markerar dem som *svarat* eller *hoppa över*. |
 | **Statistik** | Mätvärden per källa under Infrastruktur (Search Console, butikerna, webbanalys) över tid, och en markering när ett utkast publicerades eller en kampanj startade, så att man ser vad som gjorde skillnad. |
 | **Experiment** | Hypotes, vad som mäts, slutdatum och slutsats. Ett avslutat experiment sparas som lärdom. |
+| **Mediebank** | Bilder, videoklipp, skärmdumpar, loggor och ljud som går att återanvända. Se nedan. |
+
+### Mediebanken
+
+Ett bibliotek per projekt med material som agenten och ägaren kan använda igen, så att samma skärmdump eller klipp inte tas fram varje dag.
+
+- **Det som hamnar där:** bilder från `generate_image` och illustratören, skärmdumpar som agenten tar med Playwright, klipp och manus från videoproducenten, projektets logga och sådant ägaren laddar upp själv (dra och släpp på sidan).
+- **Varje fil har:** en titel, en beskrivning av vad den visar, taggar (till exempel *funktion: export*, *mörkt läge*, *lansering*), format och storlek, var den kommer ifrån (kort, konsult eller uppladdning), var den har använts (vilka utkast) och om den är *godkänd att använda*. Agenten använder bara godkända filer i utkast som ska ut.
+- **Sök och filtrera** på taggar, typ och kampanj. En fil kan dras till ett utkast eller en kampanj på sidan.
+- **Lagring:** filerna i `~/.control-room/media/<team>/` (som `IMAGES_DIR` för bilderna i dag), och uppgifterna i tabellen `growth_media`. Aldrig i repot. Ska en bild in i appen eller på webben kopieras den till worktreen i en PR, som `save_to` i `generate_image` redan gör.
+- **Verktyg för agenten:** `search_media` (hitta det som finns före du tar fram nytt), `save_media` (spara en fil från kortet eller worktreen med titel och taggar) och `attach_media` (koppla en fil till ett utkast). Rollen får regeln: *sök i mediebanken först*.
+- **Rättigheter:** varje fil har en rad om ursprung och licens (egen, AI-genererad med modell, köpt från en bildbank). Material med personer som går att känna igen kräver att ägaren har markerat att samtycke finns.
+- **Storlek:** visa hur mycket banken tar på disken, och föreslå att stora klipp som inte har använts på länge tas bort. Det är ägaren som tar bort dem.
 
 Längre planer, till exempel en lanseringsplan, kan bli en plan under Planer, kopplad till en kampanj, i stället för att bygga en egen planvy.
 
 ### Data
 
 - Allt sparas lokalt i kontrollrummets SQLite (`server/db.ts`) per projekt, aldrig i repot. Utkast och kampanjer gäller ett visst projekt, och repot är publikt.
-- Nya tabeller: `growth_drafts`, `growth_campaigns`, `growth_threads`, `growth_metrics` och `growth_experiments`, alla med `team`.
+- Nya tabeller: `growth_drafts`, `growth_campaigns`, `growth_threads`, `growth_metrics`, `growth_experiments` och `growth_media`, alla med `team`.
 - En ny modul `server/growth.ts` och routes i `server/main.ts` under `/api/teams/<id>/growth`, på samma sätt som `/releases`. Ändringar går ut över `/api/live`, så att sidan uppdateras medan agenten arbetar.
 - En ny vy `web/src/growth.tsx` och vyn `growth` i routern i `App.tsx`.
 
@@ -123,5 +136,6 @@ Publicering direkt till plattformarna ingår inte. Automatiska inlägg och svar 
 1. Rollen (klar som utkast). Prova den för hand på ett projekt i en vecka.
 2. Sidan Tillväxt med utkast och trådar, och verktygen `save_draft` och `save_thread`. Det ger mest nytta direkt, även utan schema.
 3. Rutinerna (`server/routines.ts`, `project.ts`, inställningsvyn).
-4. Kampanjer och experiment på sidan.
-5. Search Console och butiksstatistik som källor, och statistiken på sidan.
+4. Mediebanken, med uppladdning, taggar och `search_media`, `save_media` och `attach_media`.
+5. Kampanjer och experiment på sidan.
+6. Search Console och butiksstatistik som källor, och statistiken på sidan.
