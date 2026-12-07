@@ -63,7 +63,7 @@ interface Wrapper {
   valued?: string[];
   /** Words of its own before the command (timeout's duration). */
   operands?: number;
-  /** Short options that only look the command up, so nothing runs. */
+  /** Short options that only look the command up or tell about the wrapper, so nothing runs. */
   lookup?: RegExp;
 }
 
@@ -72,9 +72,13 @@ const WRAPPERS: Record<string, Wrapper> = {
   timeout: { valued: ['-s', '--signal', '-k', '--kill-after'], operands: 1 },
   nice: { valued: ['-n', '--adjustment'] },
   nohup: {},
-  time: { valued: ['-o', '--output', '-f', '--format'] },
+  // -V is GNU time's --version. Its -h is left alone: BSD time runs the command with it.
+  time: { valued: ['-o', '--output', '-f', '--format'], lookup: /^-V$/ },
   command: { lookup: /[vV]/ },
 };
+
+/** With one of these a wrapper only prints about itself, so nothing after it runs. */
+const INFO = ['--help', '--version'];
 
 /** One shell word, quotes and escapes included, and the space after it. */
 const WORD = /^((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])+)\s*/;
@@ -107,7 +111,7 @@ function unwrap(part: string): string {
     for (let option = peek(); option?.startsWith('-'); option = peek()) {
       take();
       if (option === '--') break;
-      if (lookup && !option.startsWith('--') && lookup.test(option)) return whole;
+      if (INFO.includes(option) || (lookup && !option.startsWith('--') && lookup.test(option))) return whole;
       if (takesNext(option, valued)) take();
     }
     for (let i = 0; i < operands; i++) take();
@@ -138,15 +142,11 @@ export function neverRulesHit(command: string): string[] {
 }
 
 /**
- * Rules in NEVER that were reworded. neverFor() compares the text, so a grant
- * saved with the old one lifts the new one only if its command still hits it:
- * the old `run*` also caught `runs list`, which must not lift the run rule.
+ * A Bash grant's lifts follow from its command, so they are worked out again on
+ * start: neverFor() compares rule texts, and a rule may have been reworded or
+ * the unwrapping fixed since the grant was saved. Down here since neverRulesHit
+ * needs the constants above.
  */
-const REWORDED: Record<string, string> = { 'Bash(az pipelines run*)': 'Bash(az pipelines run *)' };
-
-// Down here since neverRulesHit needs the constants above.
 for (const grant of Object.values(grants).flat()) {
-  if (!grant.lifts.some((r) => Object.hasOwn(REWORDED, r))) continue;
-  const hit = new Set(neverRulesHit(grant.what));
-  grant.lifts = grant.lifts.flatMap((r) => (!Object.hasOwn(REWORDED, r) ? [r] : hit.has(REWORDED[r]) ? [REWORDED[r]] : []));
+  if (grant.tool === 'Bash') grant.lifts = neverRulesHit(grant.what);
 }
