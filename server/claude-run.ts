@@ -47,7 +47,7 @@ export const NEVER = [
   'Bash(az deployment*)',
   'Bash(az containerapp update*)',
   'Bash(az acr build*)',
-  'Bash(az pipelines run*)',
+  'Bash(az pipelines run *)',
   // People merge, not agents.
   'Bash(gh pr merge*)',
   'Bash(az repos pr update*completed*)',
