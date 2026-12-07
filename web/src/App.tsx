@@ -8,6 +8,7 @@ import { lineSettled } from '../../server/notice-refs.ts';
 import { When } from './when.tsx';
 import { AgentSettings, Modal } from './settings.tsx';
 import { Godfather } from './godfather.tsx';
+import { UpdatesDialog } from './updates.tsx';
 import { Logo, NewProjectGuide, ProjectSettings } from './project.tsx';
 import { Releases } from './releases.tsx';
 import { AppSettings } from './limits.tsx';
@@ -1362,6 +1363,7 @@ export function App() {
         )}
         </ViewBoundary>
       </main>
+      <UpdatesDialog />
     </div>
   );
 }
