@@ -54,31 +54,65 @@ export function allowedFor(subtaskId: number): string[] {
 
 /**
  * What runs in front of the real command and that Claude Code looks through
- * when it reads deny rules: VAR=x, env (with -u X, -i, VAR=x), timeout, nice,
- * nohup, time, command. Without this a grant for `env -u X az …` would not lift
- * the rule Claude Code still applies, and the owner's yes would end in a no again.
+ * when it reads deny rules: VAR=x, env, timeout, nice, nohup, time, command.
+ * Without this a grant for `env -u X az …` would not lift the rule Claude Code
+ * still applies, and the owner's yes would end in a no again.
  */
-const WRAPPER = new RegExp(
-  '^(?:' +
-    [
-      String.raw`\w+=\S*`,
-      String.raw`env(?:\s+(?:-u\s+\S+|--unset=\S+|-[a-zA-Z]+|--?\w[\w-]*|\w+=\S*))*`,
-      String.raw`timeout(?:\s+-\S+(?:\s+\d\S*)?)*\s+\d\S*`,
-      String.raw`nice(?:\s+-n\s+-?\d+|\s+-\d+)?`,
-      'nohup',
-      'time',
-      'command',
-    ].join('|') +
-    String.raw`)\s+`,
-);
+interface Wrapper {
+  /** Options whose argument is the next word, unless attached (-uX, --unset=X). */
+  valued?: string[];
+  /** Words of its own before the command (timeout's duration). */
+  operands?: number;
+  /** Short options that only look the command up, so nothing runs. */
+  lookup?: RegExp;
+}
 
+const WRAPPERS: Record<string, Wrapper> = {
+  env: { valued: ['-u', '--unset', '-C', '--chdir', '-P'] },
+  timeout: { valued: ['-s', '--signal', '-k', '--kill-after'], operands: 1 },
+  nice: { valued: ['-n', '--adjustment'] },
+  nohup: {},
+  time: { valued: ['-o', '--output', '-f', '--format'] },
+  command: { lookup: /[vV]/ },
+};
+
+/** One shell word, quotes and escapes included, and the space after it. */
+const WORD = /^((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])+)\s*/;
+const ASSIGNMENT = /^\w+=/;
+
+/** Whether the option's argument is the word after it. In a cluster (-iu X) the first valued letter decides. */
+function takesNext(option: string, valued: string[]): boolean {
+  if (option.startsWith('--')) return valued.includes(option);
+  const letters = option.slice(1).split('');
+  const at = letters.findIndex((l) => valued.includes(`-${l}`));
+  return at >= 0 && at === letters.length - 1;
+}
+
+/** The part without the assignments and wrappers in front of its command. */
 function unwrap(part: string): string {
-  let p = part.trim();
-  for (let prev = ''; prev !== p; ) {
-    prev = p;
-    p = p.replace(WRAPPER, '');
+  let rest = part.trim();
+  const peek = () => WORD.exec(rest)?.[1];
+  const take = () => {
+    rest = rest.slice(WORD.exec(rest)?.[0].length ?? 0);
+  };
+  for (let word = peek(); word !== undefined; word = peek()) {
+    if (ASSIGNMENT.test(word)) {
+      take();
+      continue;
+    }
+    if (!Object.hasOwn(WRAPPERS, word)) break;
+    const { valued = [], operands = 0, lookup } = WRAPPERS[word];
+    const whole = rest;
+    take();
+    for (let option = peek(); option?.startsWith('-'); option = peek()) {
+      take();
+      if (option === '--') break;
+      if (lookup && !option.startsWith('--') && lookup.test(option)) return whole;
+      if (takesNext(option, valued)) take();
+    }
+    for (let i = 0; i < operands; i++) take();
   }
-  return p;
+  return rest;
 }
 
 /** A Bash rule's glob as a regex. A trailing " *" also takes the bare command, as in Claude Code. */
@@ -101,4 +135,18 @@ export function neverRulesHit(command: string): string[] {
     const re = globToRegExp(glob);
     return parts.some((p) => re.test(p));
   });
+}
+
+/**
+ * Rules in NEVER that were reworded. neverFor() compares the text, so a grant
+ * saved with the old one lifts the new one only if its command still hits it:
+ * the old `run*` also caught `runs list`, which must not lift the run rule.
+ */
+const REWORDED: Record<string, string> = { 'Bash(az pipelines run*)': 'Bash(az pipelines run *)' };
+
+// Down here since neverRulesHit needs the constants above.
+for (const grant of Object.values(grants).flat()) {
+  if (!grant.lifts.some((r) => Object.hasOwn(REWORDED, r))) continue;
+  const hit = new Set(neverRulesHit(grant.what));
+  grant.lifts = grant.lifts.flatMap((r) => (!Object.hasOwn(REWORDED, r) ? [r] : hit.has(REWORDED[r]) ? [REWORDED[r]] : []));
 }
