@@ -4,7 +4,6 @@ import {
   consultantTemplates,
   consultantView,
   drawPortrait,
-  API_PROVIDERS,
   KEY_PAGE,
   SERVICES,
   KEY_SERVICE,
@@ -23,7 +22,7 @@ import {
   removeConsultant,
   saveConsultant,
   type Consultant,
-  type ApiProvider,
+  type KeyedProvider,
   type Provider,
 } from './consultants.ts';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -611,8 +610,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   }
   if (req.method === 'POST' && path === '/api/consultants/key') {
     // The owner pastes the key at a hidden prompt; it goes to the keychain (macOS) or DPAPI (Windows), never to a file here.
-    const provider = text(await readJson(req), 'provider') as ApiProvider;
-    if (!API_PROVIDERS.includes(provider)) throw new HttpError(400, 'leverantören har ingen API-nyckel här');
+    const provider = text(await readJson(req), 'provider') as KeyedProvider;
+    if (!(provider in KEY_SERVICE)) throw new HttpError(400, 'leverantören har ingen API-nyckel här');
     openTerminal({
       banner: `API-nyckel för ${PROVIDER_LABEL[provider]} till kontrollrummets konsulter. Skapa en nyckel på sidan som öppnas, kopiera den och klistra in här.`,
       url: KEY_PAGE[provider],

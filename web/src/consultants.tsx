@@ -20,6 +20,7 @@ interface ServiceInfo {
 }
 
 const PROVIDER_LABEL: Record<string, string> = {
+  claude: 'Claude',
   openai: 'OpenAI',
   gemini: 'Google Gemini',
   grok: 'xAI Grok',
@@ -61,6 +62,7 @@ export function ConsultantFace({ c, size = 'md' }: { c: Consultant; size?: 'sm' 
 
 /** Services named in the tips; the first three can be chosen as the consultant's provider. */
 const SERVICE: Record<string, string> = {
+  claude: 'Claude',
   openai: 'OpenAI',
   gemini: 'Gemini',
   grok: 'Grok',

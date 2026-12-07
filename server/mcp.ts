@@ -22,7 +22,7 @@ import {
   type SubtaskStatus,
 } from './db.ts';
 import { attachImage, generateImage, IMAGE_MODEL, imagesAvailable } from './images.ts';
-import { API_PROVIDERS, consult, consultantWho, findConsultant, loadConsultants, PROVIDER_LABEL, type ApiProvider } from './consultants.ts';
+import { ADVISOR_CAP, API_PROVIDERS, consult, consultantWho, findConsultant, loadConsultants, PROVIDER_LABEL, type ApiProvider } from './consultants.ts';
 import { askPeer, replyPeer } from './handoff.ts';
 import { freePort } from './strays.ts';
 import { doneWithApp, onTellCard, useApp } from './devapps.ts';
@@ -323,6 +323,7 @@ function checkPlan(raw: unknown, ctx: Ctx): string {
 
 /** Card and consultant pairs the owner has said yes to, for consent once per card. */
 const consented = new Set<string>();
+const advised = new Map<string, number>();
 
 // ---------------------------------------------------------------- tools
 
@@ -874,6 +875,11 @@ const TOOLS: Tool[] = [
       }
       // The owner's consent: every question, the first on this card, or never.
       const mark = `${ctx.subtask.id}:${target.id}`;
+      if (target.provider === 'claude') {
+        const n = advised.get(mark) ?? 0;
+        if (n >= ADVISOR_CAP) throw new Error(`Du har redan frågat ${consultantWho(target)} ${ADVISOR_CAP} gånger på det här kortet. Bestäm själv, eller fråga ${OWNER} med report needs-you om det är ett vägval som inte är ditt.`);
+        advised.set(mark, n + 1);
+      }
       if (target.consent === 'always' || (target.consent === 'session' && !consented.has(mark))) {
         const { allow, reason } = await askApproval(ctx.subtask, `Fråga ${consultantWho(target)}`, { command: question });
         if (!allow) throw new Error(`${OWNER} sa nej till frågan${reason ? `: ${reason}` : ''}. Gör utan konsulten, eller fråga ${OWNER} hur.`);
