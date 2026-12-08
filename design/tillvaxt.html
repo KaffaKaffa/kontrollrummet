@@ -259,7 +259,7 @@ const page = (kind) => {
     return head(eyebrow) + planCard(rows) + `<div class="growth-pair">${money_}${funnel([['Besök', null, '', 0], ['Registrerade', 4120, '', 100], ['Aktiverade', 1730, '42 % av förra', 42], ['Nya betalande', null, '', 0]], '<p class="growth-note">Lägg till en källa för det som saknas under <a href="#">Infrastruktur</a>.</p>')}</div>
     <div class="growth-pair">${trials('<p class="growth-note">Appens statistik lämnar inte provperioder.</p>', '–')}${cancels('<p class="growth-note">Appens statistik lämnar inte uppsägningar.</p>')}</div>`;
   }
-  return head(eyebrow) + alert + planCard(PLANS, false, short) + `<div class="growth-pair">${money_}${funnel(FUNNEL)}</div><div class="growth-pair">${trials(trialTable, '52')}${cancels(cancelTable(short))}</div>`;
+  return head(eyebrow) + alert + planCard(PLANS, short, short) + `<div class="growth-pair">${money_}${funnel(FUNNEL)}</div><div class="growth-pair">${trials(trialTable, '52')}${cancels(cancelTable(short))}</div>`;
 };
 
 /* ---------- start page ---------- */
