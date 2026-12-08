@@ -93,10 +93,16 @@
   .plan-cards tbody tr:last-child td { border-bottom: 0; }
 }
 
-/* ---- Portfolio box ---- */
-.portfolio { flex: none; display: flex; flex-direction: column; gap: var(--space-8); }
+/* ---- Portfolio: a drawer from the right, opened from the top bar, on top of any view ---- */
+.portfolio-link[aria-expanded='true'] { background: var(--color-surface-3); color: var(--color-fg-primary); }
+.drawer.portfolio { width: min(100%, calc(var(--space-160) * 3)); gap: var(--space-16); }
 .portfolio h2, .portfolio p { margin: 0; }
-.portfolio-box { border: 1px solid var(--color-line-default); border-radius: var(--radius-16); background: var(--color-surface-1); box-shadow: var(--shadow-sm); overflow: hidden; }
+.portfolio-body { flex: 1; min-height: 0; overflow-y: auto; }
+/* Row 1 of the top bar is already wider than a narrow window; it wraps, so the new button can be reached. */
+@media (max-width: 560px) {
+  .topbar .topbar-row { flex-wrap: wrap; justify-content: flex-end; height: auto; row-gap: var(--space-8); padding-top: var(--space-8); padding-bottom: var(--space-8); }
+}
+.portfolio-box { border: 1px solid var(--color-line-default); border-radius: var(--radius-16); background: var(--color-surface-1); overflow: hidden; }
 .portfolio-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 88px 48px; column-gap: var(--space-8); align-items: center; min-height: var(--comp-touch-target); padding: var(--space-8) var(--space-12); border-top: 1px solid var(--color-line-hairline); color: inherit; text-decoration: none; font-size: var(--text-body-sm-size); line-height: 1.35; font-variant-numeric: tabular-nums; }
 a.portfolio-row:hover { background: var(--color-surface-2); }
 a.portfolio-row:focus-visible { outline-offset: -2px; }
@@ -106,7 +112,7 @@ a.portfolio-row:focus-visible { outline-offset: -2px; }
 .portfolio-name { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
 .portfolio-name .team-logo { width: 20px; height: 20px; border-radius: 5px; font-size: 11px; }
 .portfolio-name > span:last-child { min-width: 0; }
-.portfolio-name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.portfolio-name b { display: block; overflow-wrap: anywhere; font-weight: 600; }
 /* A note about the row has its own line under the whole row, so it is never cut off. */
 .portfolio-row small.portfolio-note { grid-column: 1 / -1; padding-left: 28px; color: var(--color-fg-tertiary); }
 .portfolio-row small.portfolio-note.warn { color: var(--color-state-warning-text); }
@@ -138,9 +144,9 @@ const STATES = {
   delvis: 'Affärsläget – källan lämnar inte alla tal',
   hamtar: 'Affärsläget – första hämtningen',
   tom: 'Affärsläget – inga källor',
-  start: 'Startsidan – portföljrutan överst i boarden (förslag A)',
-  'start-valutor': 'Startsidan – flera valutor i summan',
-  'start-b': 'Startsidan – variant B: ruta över hela bredden',
+  'portfolj-stangd': 'Portföljen stängd – knappen i toppraden',
+  portfolj: 'Portföljen öppen – låda från höger',
+  'portfolj-valutor': 'Portföljen – flera valutor i summan',
 };
 
 /* ---------- format ---------- */
@@ -176,7 +182,7 @@ const series = (from, to, n = 30) => Array.from({ length: n }, (_, i) => i === n
 const LOGO = { Matkassen: '#2f8f5b' };
 const logo = (name) => `<span class="team-logo team-logo-initials" style="width:20px;height:20px;background:hsl(${[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)} 55% 45%)">${name[0]}</span>`;
 const fa = (d) => `<svg viewBox="0 0 640 640" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
-const topbar = (view) => `<header class="topbar">
+const topbar = (view, open) => `<header class="topbar">
  <div class="topbar-row">
   <h1 class="wordmark"><span class="wordmark-short">K</span><span class="wordmark-long">Kontroll<span>rummet</span></span></h1>
   <div class="team-menu"><button type="button" class="team-menu-btn">${logo('Matkassen')}<span class="team-menu-name">Matkassen</span><span class="count num">2</span><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button></div>
@@ -185,6 +191,7 @@ const topbar = (view) => `<header class="topbar">
   <button type="button" class="icon-btn restart-btn">↻</button>
   <a class="godfather-link"><img src="../library/avatars/godfather.png" alt="" width="32" height="32"></a>
   <div class="usage">${[['5 h', 38, 55], ['Vecka', 62, 70]].map(([l, p, t]) => `<div class="usage-row"><span class="usage-ring" style="--p:${p};--t:${t}"><i class="usage-ring-use"></i><i class="usage-ring-time"></i></span><span class="usage-text">${l} <b class="num">${p}%</b></span></div>`).join('')}</div>
+  <button type="button" class="icon-btn settings-link portfolio-link" title="Portföljen" aria-label="Portföljen" aria-haspopup="dialog" aria-expanded="${!!open}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16"/><path d="m7 15 4-4 3 3 5-6"/></svg></button>
   <button type="button" class="icon-btn" title="Systemnotiser">${fa('M320 64C306.7 64 296 74.7 296 88L296 97.7C214.6 109.3 152 179.4 152 264L152 278.5C152 316.2 142 353.2 123 385.8L101.1 423.2C97.8 429 96 435.5 96 442.2C96 463.1 112.9 480 133.8 480L506.2 480C527.1 480 544 463.1 544 442.2C544 435.5 542.2 428.9 538.9 423.2L517 385.7C498 353.1 488 316.1 488 278.4L488 263.9C488 179.3 425.4 109.2 344 97.6L344 87.9C344 74.6 333.3 63.9 320 63.9zM488.4 432L151.5 432L164.4 409.9C187.7 370 200 324.6 200 278.5L200 264C200 197.7 253.7 144 320 144C386.3 144 440 197.7 440 264L440 278.5C440 324.7 452.3 370 475.5 409.9L488.4 432zM252.1 528C262 556 288.7 576 320 576C351.3 576 378 556 387.9 528L252.1 528z')}</button>
   <button type="button" class="icon-btn theme-toggle" title="Tema">${fa('M344 526.6L344 113.3C447.6 125.3 528 213.2 528 320C528 426.8 447.6 514.7 344 526.6zM296 526.6C192.4 514.7 112 426.8 112 320C112 213.2 192.4 125.3 296 113.4L296 526.7zM320 576C461.4 576 576 461.4 576 320C576 178.6 461.4 64 320 64C178.6 64 64 178.6 64 320C64 461.4 178.6 576 320 576z')}</button>
   <a class="icon-btn settings-link" title="Inställningar för appen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/></svg></a>
@@ -281,23 +288,24 @@ const portfolio = (multi) => {
     ? `${compact(sek)}<br>${money(12480, 'EUR')}<br>${money(3150, 'USD')}`
     : `${compact(sek)}<small>${delta(-1.6, ' %')}</small>`;
   const paying = rows.reduce((a, r) => a + r[3], 0);
-  return `<section class="portfolio" aria-label="Portföljen"><h2 class="section-title">Portföljen</h2>
-  <div class="portfolio-box"><div class="portfolio-row portfolio-head"><span>Projekt</span><span>Betalande</span><span>MRR · 30 d</span><span></span></div>
+  return `<div class="scrim scrim-drawer"><div class="drawer portfolio" role="dialog" aria-modal="true" aria-label="Portföljen">
+  <header class="modal-head"><div><h2>Portföljen</h2><p class="eyebrow">Alla projekt med källor · förändring över 30 dagar</p></div><button type="button" class="btn btn-quiet modal-close">Stäng</button></header>
+  <div class="portfolio-body"><div class="portfolio-box"><div class="portfolio-row portfolio-head"><span>Projekt</span><span>Betalande</span><span>MRR · 30 d</span><span></span></div>
   ${rows.map(prow).join('')}
-  <div class="portfolio-row portfolio-sum"><span>Summa</span><span>${num(paying)}<small>${delta(multi ? -48 : -75)}</small></span><span>${sumMoney}</span><span>${multi ? '' : spark(series(3360000, sek), 'Summan av MRR, 30 dagar')}</span></div></div></section>`;
+  <div class="portfolio-row portfolio-sum"><span>Summa</span><span>${num(paying)}<small>${delta(multi ? -48 : -75)}</small></span><span>${sumMoney}</span><span>${multi ? '' : spark(series(3360000, sek), 'Summan av MRR, 30 dagar')}</span></div></div></div></div></div>`;
 };
 const composer = `<section class="hero"><img src="../library/avatars/godfather.png" alt="" width="56" height="56" style="border-radius:50%"><div class="hero-main">
  <div class="segmented"><button type="button" aria-selected="true">Teamleadern</button><button type="button">Planera</button><button type="button">Fyndlista</button><button type="button">Direkt</button></div>
  <form class="composer"><textarea rows="3" placeholder="Vad ska teamet göra? Teamleadern delar upp det."></textarea><div class="composer-bar"><span class="hint"></span><button type="button" class="btn btn-primary">Skicka</button></div></form></div></section>`;
-const board = (withBox, multi) => `<aside class="board-column" aria-label="Boarden">${withBox ? portfolio(multi) : ''}${composer}<section class="inbox"><h2 class="section-title">Inkorgen</h2><p class="inbox-sub">Kräver beslut</p><p class="eyebrow">(befintligt innehåll, oförändrat)</p></section></aside>`;
+const board = `<aside class="board-column" aria-label="Boarden">${composer}<section class="inbox"><h2 class="section-title">Inkorgen</h2><p class="inbox-sub">Kräver beslut</p><p class="eyebrow">(befintligt innehåll, oförändrat)</p></section></aside>`;
 
 /* ---------- render ---------- */
 if (!state) {
   document.body.innerHTML = `<div class="index">${Object.entries(STATES).map(([s, l]) => ['ljust', 'mork'].map((t) => `<section><h2>${l} · ${t === 'mork' ? 'mörkt' : 'ljust'} · <a href="?s=${s}&tema=${t}">öppna</a></h2><iframe width="1440" src="?s=${s}&tema=${t}"></iframe></section>`).join('')).join('')}</div>`;
 } else {
   let body;
-  if (state === 'start-b') body = `${topbar('office')}<div style="padding:var(--space-24) var(--layout-gutter) var(--space-16)">${portfolio(false)}</div><div class="office-layout">${board(false)}<div class="office-ph">Kontoret (befintligt)</div></div>`;
-  else if (state.startsWith('start')) body = `${topbar('office')}<main><div class="office-layout">${board(true, state === 'start-valutor')}<div class="office-ph">Kontoret (befintligt)</div></div></main>`;
+  const open = state.startsWith('portfolj') && state !== 'portfolj-stangd';
+  if (state.startsWith('portfolj')) body = `${topbar('office', open)}<main><div class="office-layout">${board}<div class="office-ph">Kontoret (befintligt)</div></div></main>${open ? portfolio(state === 'portfolj-valutor') : ''}`;
   else body = `${topbar('growth')}<main><div class="growth">${page(state)}</div></main>`;
   document.body.innerHTML = `<div class="shell">${body}</div><div class="sketch-tag">SKISS · påhittad exempeldata</div>`;
 }
