@@ -2,6 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameS
 import { execFileSync } from './proc.ts';
 import { basename, isAbsolute, join } from 'node:path';
 import { APP_ROOT, TEAMS_DIR, expandHome } from './config.ts';
+import { readSecret } from './secrets.ts';
 import { cleanCap } from './limits.ts';
 import { getAccount } from './accounts.ts';
 import type { ReleaseConfig } from './releases.ts';
@@ -732,9 +733,18 @@ export function appendNote(teamId: string, roleId: string, note: string, cardId:
  * The settings from before the list (fixed forms for Google, Cloudflare, Expo,
  * the Azure portal and the monitors), read as items until the list is saved.
  */
-/** The az profile for portal resources named in the infrastructure list (an item's AZURE_PORTAL_CONFIG_DIR). */
+/**
+ * The az profile for portal resources named in the infrastructure list (an
+ * item's AZURE_PORTAL_CONFIG_DIR), read as infraEnv reads it: only approved
+ * items, the last one wins, and a secret: reference is read from the keychain.
+ */
 function infraPortalDir(items: InfraItem[]): string | undefined {
-  return items.map((i) => i.env?.AZURE_PORTAL_CONFIG_DIR?.trim()).find(Boolean);
+  const values = items
+    .filter((i) => !i.suggested)
+    .map((i) => i.env?.AZURE_PORTAL_CONFIG_DIR?.trim())
+    .map((v) => (v?.startsWith('secret:') ? readSecret(v.slice(7))?.trim() : v))
+    .filter((v): v is string => Boolean(v));
+  return values.at(-1);
 }
 
 function legacyInfraItems(config: { infra?: InfraConfig; monitors?: MonitorConfig; azurePortalConfigDir?: string; azureConfigDir?: string }): InfraItem[] {
