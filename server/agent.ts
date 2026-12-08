@@ -23,6 +23,7 @@ import { accountLabel, accountStatus, getAccount, hasSession, isFoundry } from '
 import { ensureWorktree, withWorktreeLock } from './worktree.ts';
 import { CHROME, serversFor, teamSecrets, wantsChrome } from './mcp-servers.ts';
 import { ANY_PR_URL, prNumberOf, providerFor } from './git.ts';
+import { endLingering } from './linger.ts';
 
 /** Roles that plan and follow up. They hand work out; they never do it, so they cannot edit. */
 const PLANNERS = new Set(['lead', 'bug', 'architect']);
@@ -79,6 +80,8 @@ interface Run {
   error: string;
   /** Tool calls of this turn by id, to know what a denial was for. */
   calls: Map<string, { name: string; input: unknown }>;
+  /** Ended by us after its result because the process lingered: the turn itself finished. */
+  reaped: boolean;
 }
 
 const runs = new Map<number, Run>();
@@ -319,6 +322,7 @@ function handleLine(subtaskId: number, run: Run, line: string) {
         log(subtaskId, 'error', run.error);
       }
       run.child.stdin.end();
+      endLingering(run.child, () => (run.reaped = true));
       return;
     }
   }
@@ -590,6 +594,7 @@ async function launch(
     message: first,
     error: '',
     calls: new Map(),
+    reaped: false,
   };
   runs.set(subtask.id, run);
   // A new turn answers whatever was asked: an old question (a login) must not linger.
@@ -603,6 +608,7 @@ async function launch(
   });
   child.on('error', (err) => log(id, 'error', `Kunde inte starta claude: ${err.message}`));
   child.on('close', (code) => {
+    if (run.reaped) code = run.error ? 1 : 0;
     if (code !== 0 && stderr.trim() && !run.stopped) log(id, 'error', stderr.trim());
     finish(id, run, code, stderr);
   });
