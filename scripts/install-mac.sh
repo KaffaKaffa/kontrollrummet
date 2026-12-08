@@ -76,7 +76,7 @@ node --disable-warning=ExperimentalWarning --input-type=module -e "
     { name: 'server', log: logs + '/server.log', command: ['/bin/zsh', root + '/scripts/run-server.sh'] },
     desk('desk-teamleader', 'teamleader'),
     desk('desk-architect', 'architect'),
-    ...a.listAccounts().map((x) => desk('desk-gudfadern-' + x.id, 'gudfadern', x.id)),
+    ...a.listAccounts().filter((x) => !a.isFoundry(x)).map((x) => desk('desk-gudfadern-' + x.id, 'gudfadern', x.id)),
   ];
   (await import('node:fs')).writeFileSync(out, JSON.stringify(services, null, 2) + '\\n');
 " "$root" "$logs" "$HOME/.control-room/services.json"

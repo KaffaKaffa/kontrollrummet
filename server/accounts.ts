@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { DATA_DIR, expandHome } from './config.ts';
 import { accountCap } from './limits.ts';
 import { IS_WINDOWS, execFile, execFileSync } from './proc.ts';
@@ -100,12 +100,7 @@ const tilde = (p: string) => (p.startsWith(homedir()) ? `~${p.slice(homedir().le
  * server itself runs as (from ~/.control-room/env) as the default.
  */
 function discover(): AccountsFile {
-  const home = homedir();
-  const dirs = readdirSync(home)
-    .filter((n) => /^\.claude(-[\w.-]+)?$/.test(n))
-    .map((n) => join(home, n))
-    .filter((p) => statSync(p).isDirectory());
-  const accounts: Account[] = dirs.map((dir) => {
+  const accounts: Account[] = profileDirs().map((dir) => {
     const suffix = basename(dir).replace(/^\.claude-?/, '');
     const id = suffix || 'standard';
     const gh = join(dir, 'gh');
@@ -352,7 +347,7 @@ function save(file: AccountsFile) {
   writeFileSync(FILE, `${JSON.stringify(file, null, 2)}\n`);
 }
 
-const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || 'foundry';
+const slug = (s: string, fallback = 'foundry') => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30) || fallback;
 
 export function addFoundryAccount(input: FoundryInput): Account {
   const { name, foundry } = cleanFoundry(input);
@@ -405,4 +400,105 @@ function deleteSecret(service: string) {
   } catch {
     // No key saved: nothing to remove.
   }
+}
+
+// ---- Claude accounts: profiles added, renamed and removed from the settings ----
+
+/** A profile folder in the home folder: ~/.claude or ~/.claude-<name>. */
+const PROFILE_NAME = /^\.claude(-[\w.-]+)?$/;
+
+function profileDirs(): string[] {
+  const home = homedir();
+  return readdirSync(home)
+    .filter((n) => PROFILE_NAME.test(n))
+    .map((n) => join(home, n))
+    .filter((p) => {
+      try {
+        return statSync(p).isDirectory();
+      } catch {
+        return false;
+      }
+    });
+}
+
+/** ~/.claude* folders on this computer that are not an account yet, with who they are logged in as. */
+export function unlistedProfiles() {
+  const taken = new Set(load().accounts.map((a) => expandHome(a.claudeConfigDir)));
+  return profileDirs()
+    .filter((dir) => !taken.has(dir))
+    .map((dir) => {
+      const st = accountStatus({ id: '', name: '', claudeConfigDir: dir });
+      return { folder: tilde(dir), email: st.email, organization: st.organization };
+    });
+}
+
+export interface ClaudeInput {
+  name?: unknown;
+  /** An existing ~/.claude* folder, as unlistedProfiles gives it. Missing: a new folder from the name. */
+  folder?: unknown;
+}
+
+/**
+ * Adds a Claude profile as an account: an existing ~/.claude* folder, or a new
+ * ~/.claude-<name> that is then logged in to from the settings.
+ */
+export function addClaudeAccount(input: ClaudeInput): Account {
+  const file = load();
+  const name = String(input.name ?? '').trim();
+  const folder = String(input.folder ?? '').trim();
+  let dir: string;
+  if (folder) {
+    dir = expandHome(folder);
+    if (dirname(dir) !== homedir() || !PROFILE_NAME.test(basename(dir)) || !existsSync(dir)) throw new Error('Profilen ska vara en mapp ~/.claude-<namn> som finns');
+  } else {
+    if (!name) throw new Error('Kontot behöver ett namn');
+    dir = join(homedir(), `.claude-${slug(name, 'profil')}`);
+    if (existsSync(dir) && file.accounts.some((a) => expandHome(a.claudeConfigDir) === dir)) throw new Error(`${tilde(dir)} är redan ett konto`);
+    mkdirSync(dir, { recursive: true });
+  }
+  if (file.accounts.some((a) => expandHome(a.claudeConfigDir) === dir)) throw new Error(`${tilde(dir)} är redan ett konto`);
+  const suffix = basename(dir).replace(/^\.claude-?/, '');
+  const base = suffix || 'standard';
+  let id = base;
+  for (let n = 2; file.accounts.some((a) => a.id === id); n++) id = `${base}-${n}`;
+  const org = accountStatus({ id, name: '', claudeConfigDir: dir }).organization;
+  const gh = join(dir, 'gh');
+  const account: Account = {
+    id,
+    name: name || org || (suffix ? suffix[0].toUpperCase() + suffix.slice(1) : 'Standard'),
+    claudeConfigDir: tilde(dir),
+    ...(existsSync(gh) ? { ghConfigDir: tilde(gh) } : {}),
+  };
+  file.accounts.push(account);
+  save(file);
+  return account;
+}
+
+export function renameAccount(id: string, rawName: unknown): void {
+  const name = String(rawName ?? '').trim();
+  if (!name) throw new Error('Kontot behöver ett namn');
+  const file = load();
+  const a = file.accounts.find((x) => x.id === id);
+  if (!a) throw new Error('Kontot finns inte');
+  a.name = name;
+  save(file);
+}
+
+/** Takes the account out of the list; the profile folder and its login stay, and can be added again. */
+export function removeClaudeAccount(id: string): string {
+  const file = load();
+  const a = file.accounts.find((x) => x.id === id);
+  if (!a || isFoundry(a)) throw new Error('Claude-kontot finns inte');
+  if (file.default === id) throw new Error('Standardkontot kan inte tas bort. Gör först ett annat konto till standard.');
+  file.accounts = file.accounts.filter((x) => x.id !== id);
+  save(file);
+  return expandHome(a.claudeConfigDir);
+}
+
+/** The account new projects and Gudfadern conversations get. */
+export function setDefaultAccount(id: string): void {
+  const file = load();
+  if (!file.accounts.some((a) => a.id === id)) throw new Error('Kontot finns inte');
+  file.default = id;
+  save(file);
 }

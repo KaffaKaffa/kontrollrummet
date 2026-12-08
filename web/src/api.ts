@@ -67,6 +67,12 @@ export interface Account {
   maxAgents: number | null;
 }
 
+export interface UnlistedProfile {
+  folder: string;
+  email: string | null;
+  organization: string | null;
+}
+
 export interface McpServerInfo {
   id: string;
   label: string;
@@ -360,6 +366,8 @@ interface ServerState {
   subtasks: Subtask[];
   limits: { running: number };
   accounts: Account[];
+  /** ~/.claude* folders on this computer that are not an account yet. */
+  profiles?: UnlistedProfile[];
   approvals: Approval[];
   /** The latest questions to consultants, live while they are answered. */
   consultations: Consultation[];
