@@ -294,10 +294,12 @@ export function reportDenial(subtask: Subtask, tool: string, input: unknown, rea
 
 /**
  * A lead that watches says what is left, step by step. A step an agent is to do
- * must name the card that does it, a card of this project that is not closed
+ * now must name the card that does it, a card of this project that is not closed
  * (or done, for a step already done): a plan that says "the jurist writes the line
- * after the test" with no card for it waits forever. Returns the plan as text
- * for the card's summary; throws with every step that is missing its card.
+ * after the test" with no card for it waits forever. A later step (later: true)
+ * has no card yet: the lead starts it when the steps before it are merged.
+ * Returns the plan as text for the card's summary; throws with every step that
+ * is missing its card.
  */
 function checkPlan(raw: unknown, ctx: Ctx): string {
   const steps = Array.isArray(raw) ? raw.filter((s) => s && typeof s === 'object' && String((s as Record<string, unknown>).step ?? '').trim()) : [];
@@ -309,6 +311,7 @@ function checkPlan(raw: unknown, ctx: Ctx): string {
     const s = raw as Record<string, unknown>;
     const step = String(s.step).trim();
     const by = String(s.by ?? '');
+    if (s.later === true && !s.card) return `${i + 1}. ${step} (senare)`;
     if (by !== 'agent') return `${i + 1}. ${step} (${by === 'owner' ? OWNER : 'person'})`;
     const card = cards.find((c) => c.id === Number(s.card));
     if (!card) missing.push(`"${step}"`);
@@ -317,7 +320,7 @@ function checkPlan(raw: unknown, ctx: Ctx): string {
   });
   if (missing.length)
     throw new Error(
-      `${missing.length === 1 ? 'Ett steg' : `${missing.length} steg`} som en agent ska göra saknar kort: ${missing.join(', ')}. Skapa korten med create_subtask (depends_on om de ska vänta på något), och rapportera sedan igen med kortnumren i plan.`,
+      `${missing.length === 1 ? 'Ett steg' : `${missing.length} steg`} som en agent ska göra saknar kort: ${missing.join(', ')}. Är det steget som pågår nu: skapa kortet med create_subtask och rapportera igen med kortnumret. Ska det göras först när stegen före är klara: sätt later: true på det, så startar du det när de är mergade.`,
     );
   return `\n\nPlan:\n${lines.join('\n')}`;
 }
@@ -391,6 +394,41 @@ function leadOf(taskId: number, team: Team): Subtask | undefined {
   return listSubtasks().find((s) => s.taskId === taskId && leads.has(s.agent));
 }
 
+/**
+ * Where a card's question goes first: the task's lead, when the card has one
+ * that is still working. The lead's own questions, top cards and cards the
+ * owner started go straight to the owner.
+ */
+function routeTo(ctx: Ctx): Subtask | undefined {
+  if (ctx.role.kind === 'lead' || ctx.role.kind === 'bug' || ctx.subtask.parentId == null) return undefined;
+  const lead = leadOf(ctx.subtask.taskId, ctx.team);
+  if (!lead || lead.id === ctx.subtask.id || lead.status === 'done' || lead.status === 'failed') return undefined;
+  return lead;
+}
+
+/** Cards in one task that do work for the owner at once: one step at a time, as one agent would. */
+const MAX_OPEN = 3;
+const CLOSED = new Set<SubtaskStatus>(['done', 'failed']);
+
+/**
+ * New work waits until the task's open work is merged. Testers do not count:
+ * they verify what is open. A card for a PR that is already open (pr) is part
+ * of the work in progress and always goes.
+ */
+function checkCap(ctx: Ctx, agent: string, pr: unknown) {
+  if (pr != null && String(pr).trim()) return;
+  const tester = ctx.team.roles.find((r) => r.kind === 'tester')?.id;
+  if (findRole(ctx.team, agent)?.id === tester) return;
+  const leads = new Set(ctx.team.roles.filter((r) => r.kind === 'lead' || r.kind === 'bug').map((r) => r.id));
+  const open = listSubtasks().filter(
+    (c) => c.taskId === ctx.subtask.taskId && c.team === ctx.team.id && !CLOSED.has(c.status) && c.agent !== tester && !leads.has(c.agent) && c.id !== ctx.subtask.id,
+  );
+  if (open.length < MAX_OPEN) return;
+  throw new Error(
+    `Uppgiften har redan ${open.length} kort i arbete (${open.map((c) => `#${c.id} ${c.status}`).join(', ')}). Gör klart det steget först: PR:erna testade och mergade, frågorna besvarade. Lägg det nya som ett senare steg i planen (later: true). Gäller kortet en PR som redan är öppen, ange pr med dess nummer.`,
+  );
+}
+
 function describe(s: Subtask): string {
   const parts = [`#${s.id} ${whoIn(s.team, s.agent)} [${s.status}]`, s.brief.split('\n')[0].slice(0, 140)];
   if (s.dependsOn.length) parts.push(`väntar på ${s.dependsOn.map((d) => `#${d}`).join(', ')}`);
@@ -427,13 +465,14 @@ const TOOLS: Tool[] = [
         unblock: { type: 'string', description: 'Vid needs-you för ett test: vad du behöver för att testa själv.' },
         plan: {
           type: 'array',
-          description: `Teamleader som bevakar (watching): stegen som återstår, i ordning. by: "agent" (en agent i teamet gör det, och då måste card vara kortet som gör det, skapat med create_subtask, med depends_on om det ska vänta), "owner" (${OWNER}) eller "person" (någon annan, t.ex. en granskare). Ett agentsteg utan kort nekas: då görs det aldrig.`,
+          description: `Teamleader som bevakar (watching): stegen som återstår, i ordning. by: "agent" (en agent i teamet gör det), "owner" (${OWNER}) eller "person" (någon annan, t.ex. en granskare). Ett agentsteg i det steg som pågår nu har card: kortet som gör det. Ett steg som väntar på att stegen före ska bli klara har later: true och inget kort än; du skapar kortet när det är dess tur.`,
           items: {
             type: 'object',
             properties: {
               step: { type: 'string', description: 'Vad som ska göras, en rad.' },
               by: { type: 'string', enum: ['agent', 'owner', 'person'] },
-              card: { type: 'number', description: 'Kortet som gör steget, när by är agent.' },
+              card: { type: 'number', description: 'Kortet som gör steget, när by är agent och steget pågår nu.' },
+              later: { type: 'boolean', description: 'Steget görs efter de som pågår nu och har inget kort än.' },
             },
             required: ['step', 'by'],
           },
@@ -473,15 +512,18 @@ const TOOLS: Tool[] = [
               ...(loginOf(a.login) ? { login: loginOf(a.login)! } : {}),
             }
           : undefined;
+      // A question goes to the task's lead first, so the owner hears it once and from one place.
+      const lead = ask && !ask.login ? routeTo(ctx) : undefined;
+      if (ask && lead) ask.lead = lead.id;
       reports.set(ctx.subtask.id, { status: a.status, summary: `${String(a.summary)}${plan}`, prUrl: a.pr_url, ask });
-      return 'Noterat. Avsluta turen nu.';
+      return lead ? `Noterat. Frågan går till ${whoIn(lead.team, lead.agent)} (kort ${lead.id}), som svarar eller tar den vidare till ${OWNER}. Avsluta turen nu.` : 'Noterat. Avsluta turen nu.';
     },
   },
   {
     name: 'create_subtask',
     kinds: ['lead', 'bug', 'tester'],
     description:
-      'Skapa ett kort åt en agent i teamet, under samma uppgift. Briefen ska stå på egna ben: agenten ser bara den. depends_on: kort som måste vara klara (status done, alltså PR mergad) innan det här startar. Du blir förälder och väcks när kortet rör sig.',
+      `Skapa ett kort åt en agent i teamet, under samma uppgift. Briefen ska stå på egna ben: agenten ser bara den. depends_on: kort som måste vara klara (status done, alltså PR mergad) innan det här startar. Du blir förälder och väcks när kortet rör sig. Högst ${MAX_OPEN} kort i arbete per uppgift (testare oräknade): nytt arbete väntar tills det som är öppet är mergat, utom kort som rättar en PR som redan är öppen (ange pr).`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -489,10 +531,12 @@ const TOOLS: Tool[] = [
         brief: { type: 'string' },
         depends_on: { type: 'array', items: { type: 'number' } },
         repo: { type: 'string', description: 'Bara när teamet har flera repon och kortet gäller ett annat än agentens eget: repots id.' },
+        pr: { type: 'number', description: 'När kortet rättar en PR som redan är öppen: PR:ens nummer.' },
       },
       required: ['agent', 'brief'],
     },
     run: (a, ctx) => {
+      if (ctx.role.kind !== 'tester') checkCap(ctx, String(a.agent), a.pr);
       // A tester is done when it reports; what it found belongs to the task's lead.
       const parent = ctx.role.kind === 'tester' ? (leadOf(ctx.subtask.taskId, ctx.team)?.id ?? ctx.subtask.id) : ctx.subtask.id;
       const s = newCard(ctx, String(a.agent), String(a.brief), (a.depends_on ?? []).map(Number), parent, a.repo ? String(a.repo) : null);
@@ -510,6 +554,7 @@ const TOOLS: Tool[] = [
         agent: { type: 'string', description: 'Roll-id eller namn.' },
         brief: { type: 'string', description: 'Vad som behövs och varför, så att agenten klarar sig utan dig.' },
         wait: { type: 'boolean', description: 'true: du väntar på svaret (t.ex. en design att bygga efter). Du blir förälder och väcks när kortet är klart; rapportera watching.' },
+        pr: { type: 'number', description: 'När det gäller en PR som redan är öppen: PR:ens nummer.' },
         repo: { type: 'string', description: 'Bara när teamet har flera repon och det gäller ett annat än agentens eget: repots id.' },
       },
       required: ['agent', 'brief'],
@@ -522,6 +567,7 @@ const TOOLS: Tool[] = [
         ? `Underlag till en plan som arkitekten tar fram (kort ${ctx.subtask.id}). ${OWNER} har inte bestämt om planen ska genomföras: ta fram det som efterfrågas, men bygg eller ändra inget i produkten. Svara med resultatet i din rapport.\n\n${String(a.brief)}`
         : String(a.brief);
       const wait = Boolean(a.wait) || planning;
+      if (!planning) checkCap(ctx, String(a.agent), a.pr);
       const s = newCard(ctx, String(a.agent), brief, [], wait ? ctx.subtask.id : (lead?.id ?? ctx.subtask.id), a.repo ? String(a.repo) : null);
       if (wait) return `Kort #${s.id} skapat åt ${whoIn(s.team, s.agent)}. Rapportera watching nu; du väcks när det är klart.`;
       return `Kort #${s.id} skapat åt ${whoIn(s.team, s.agent)}.${lead ? ` ${whoIn(lead.team, lead.agent)} (kort ${lead.id}) följer det.` : ''}`;
@@ -536,10 +582,24 @@ const TOOLS: Tool[] = [
       properties: { what: { type: 'string' }, pr_url: { type: 'string' } },
       required: ['what'],
     },
-    run: (a, ctx) => {
+    run: async (a, ctx) => {
       const tester = ctx.team.roles.find((r) => r.kind === 'tester');
       if (!tester) throw new Error('teamet har ingen testare');
       const brief = `Verifiera kort #${ctx.subtask.id} (${who(ctx.role)})${a.pr_url ? ` – ${a.pr_url}` : ''}.\n\n${a.what}`;
+      // One tester card per PR: a new round goes to the card that already knows it.
+      const pr = a.pr_url ? String(a.pr_url).trim() : ctx.subtask.prUrl;
+      const same = pr
+        ? listSubtasks().find((c) => c.team === ctx.team.id && c.agent === tester.id && !CLOSED.has(c.status) && (c.prUrl === pr || c.brief.split('\n')[0].includes(pr)))
+        : undefined;
+      if (same) {
+        if (same.status === 'queued' && !same.sessionId) {
+          emitSubtask(updateSubtask(same.id, { brief: `${same.brief}\n\n---\n\n${brief}` }));
+        } else {
+          await messageCard(same.id, `[${who(ctx.role)}, kort ${ctx.subtask.id}] Ny testrunda på samma PR.\n\n${brief}`);
+        }
+        addEvent(same.id, 'system', `Ny testbegäran från ${who(ctx.role)} (kort ${ctx.subtask.id}).`);
+        return `Testkort #${same.id} finns redan för PR:en och har fått din begäran. Du får svaret som ett meddelande.`;
+      }
       // The tester checks out the PR in the repo it was made in.
       const s = newCard(ctx, tester.id, brief, [], ctx.subtask.id, ctx.team.repos.length > 1 ? repoFor(ctx.team, ctx.role, ctx.subtask).id : null);
       return `Testkort #${s.id} skapat. Du får svaret som ett meddelande.`;
@@ -668,6 +728,30 @@ const TOOLS: Tool[] = [
       if (s.id === ctx.subtask.id) throw new Error('du kan inte svara dig själv');
       await messageCard(s.id, `[${who(ctx.role)}, kort ${ctx.subtask.id}] ${a.text}`);
       return `Skickat till kort #${s.id}.`;
+    },
+  },
+  {
+    name: 'escalate_card',
+    kinds: ['lead', 'bug'],
+    description: `Lämna en fråga som kommit till dig vidare till ${OWNER}, när beslutet är ${OWNERS} och du inte kan svara själv. Kortet hamnar i ${OWNERS} inkorg. Skriv om frågan så att den står på egna ben: vad som ska bestämmas, ditt förslag och vilka andra kort som väntar på samma svar, så att ${OWNER} svarar en gång. Väntar flera kort på samma sak: lyft ett av dem och svara de andra med reply_to_card när ${OWNER} har svarat.`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'number' },
+        question: { type: 'string', description: `Frågan till ${OWNER}, en eller två meningar, med ditt förslag.` },
+        options: { type: 'array', items: { type: 'string' }, description: '2–4 korta alternativ.' },
+      },
+      required: ['id', 'question'],
+    },
+    run: (a, ctx) => {
+      const s = sameTeamCard(a.id, ctx);
+      if (s.status !== 'needs-you' || !s.ask) throw new Error(`kort #${s.id} väntar inte på något svar`);
+      const options = Array.isArray(a.options) ? a.options.map(String).map((o: string) => o.trim()).filter(Boolean).slice(0, 4) : s.ask.options;
+      const { lead: _, ...rest } = s.ask;
+      const updated = updateSubtask(s.id, { ask: { ...rest, question: String(a.question).trim(), ...(options?.length ? { options } : {}) } });
+      emitSubtask(updated);
+      addEvent(s.id, 'system', `${who(ctx.role)} (kort ${ctx.subtask.id}) lämnade frågan till ${OWNER}.`);
+      return `Kort #${s.id} ligger nu i ${OWNERS} inkorg. Svaret går direkt till kortet; du hör vad det blev när dess tur är slut.`;
     },
   },
   {

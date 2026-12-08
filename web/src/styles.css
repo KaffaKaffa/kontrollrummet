@@ -352,6 +352,11 @@ main {
   color: var(--color-brand-text);
 }
 
+.badge-lead-wait {
+  background: var(--color-bg-sunken);
+  color: var(--color-fg-secondary);
+}
+
 .badge-review-wait {
   display: inline-block;
   max-width: 16ch;

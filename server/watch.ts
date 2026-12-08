@@ -90,9 +90,9 @@ function queueForParent(child: Subtask) {
   pending.set(child.parentId, set);
 }
 
-function tellParent(child: Subtask) {
-  if (child.parentId == null) return;
-  const parent = getSubtask(child.parentId);
+function tellParent(child: Subtask, to = child.parentId) {
+  if (to == null) return;
+  const parent = getSubtask(to);
   if (!parent || parent.status === 'done' || parent.status === 'failed') return;
   const set = pending.get(parent.id) ?? new Set();
   set.add(child.id);
@@ -112,11 +112,27 @@ function flush(parentId: number) {
     .map((id) => getSubtask(id))
     .filter((s): s is Subtask => Boolean(s))
     .map((s) => {
-      const said = s.summary ? `\n  Sa: ${s.summary.slice(0, 600).replaceAll('\n', '\n  ')}` : '';
+      // A question sent to the lead: the question itself, for the lead to answer or hand on.
+      const routed = s.status === 'needs-you' && s.ask?.lead === parentId;
+      const said = routed
+        ? `\n  Frågar dig: ${s.ask!.question.slice(0, 800).replaceAll('\n', '\n  ')}${s.ask!.options?.length ? `\n  Alternativ: ${s.ask!.options.join(' / ')}` : ''}`
+        : s.summary
+          ? `\n  Sa: ${s.summary.slice(0, 600).replaceAll('\n', '\n  ')}`
+          : '';
       const spoke = spokenTo.delete(s.id) ? ` ${OWNER} har pratat direkt med kortet; läs dess logg om du behöver veta vad som bestämdes.` : '';
       return `- Kort #${s.id} (${whoIn(s.team, s.agent)}) ${STATUS_TEXT[s.status]}${s.prUrl ? `: ${s.prUrl}` : ''}.${spoke}${said}`;
     });
   if (!lines.length) return;
+  const asked = ids.some((id) => {
+    const s = getSubtask(id);
+    return s?.status === 'needs-you' && s.ask?.lead === parentId;
+  });
+  const routing = asked
+    ? [
+        '',
+        `Frågorna ovan har kommit till dig, inte till ${OWNER}. Kan du svara: reply_to_card. Har ${OWNER} redan svarat på samma sak (i en notis, på ett annat kort eller i planen): svara med det. Är beslutet ${OWNERS}: escalate_card med frågan omskriven så att ${OWNER} svarar en gång, och nämn de andra kort som väntar på samma svar.`,
+      ]
+    : [];
   // What the lead has told the owner and is still in the Inbox: it may no longer be true.
   const parent = getSubtask(parentId);
   const open = parent ? listNotices().filter((n) => !n.closedAt && n.team === parent.team && n.subtaskId === parentId) : [];
@@ -131,9 +147,10 @@ function flush(parentId: number) {
   const message = [
     '[Kontrollrummet] Läget på dina kort:',
     ...lines,
+    ...routing,
     ...notices,
     '',
-    `Följ upp: svara på frågor du kan svara på själv (reply_to_card), skapa det som saknas, och hör av dig till ${OWNER} bara om något kräver ${OWNER}. Avsluta med report. Bevakar du: skicka med plan, där varje steg en agent ska göra har sitt kort.`,
+    `Följ upp: svara på frågor du kan svara på själv (reply_to_card), skapa det som saknas, och hör av dig till ${OWNER} bara om något kräver ${OWNER}. Är steget som pågår klart (PR:erna mergade): starta nästa steg i planen, inte flera. Avsluta med report. Bevakar du: skicka med plan, där stegen som pågår har sina kort och de kommande har later: true.`,
   ].join('\n');
   void startAgent(parentId, message, { wake: true }).catch((err: Error) => {
     bus.emit({ type: 'event', event: addEvent(parentId, 'error', `Kunde inte väcka: ${err.message}`) });
@@ -767,7 +784,8 @@ export function startWatching(onCardCreated: () => void = () => {}) {
       ownerSpoke.delete(s.id);
       spokenTo.add(s.id);
       tellParent(s);
-    } else if (before !== s.status && WORTH_TELLING.includes(s.status) && parentShouldHear(s)) tellParent(s);
+    } else if (before !== s.status && s.status === 'needs-you' && s.ask?.lead != null) tellParent(s, s.ask.lead);
+    else if (before !== s.status && WORTH_TELLING.includes(s.status) && parentShouldHear(s)) tellParent(s);
     // A card done or failed may settle what a notice asked about: out of the inbox at once.
     if (before !== s.status && (s.status === 'done' || s.status === 'failed')) {
       closeSettledNotices();
