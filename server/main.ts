@@ -135,6 +135,7 @@ import { runningCount, startAgent, stopAgent, stopAll } from './agent.ts';
 import { startScheduler, tick } from './orchestrator.ts';
 import { cleanCap, setAccountCap } from './limits.ts';
 import { cleanDevApps, getTeam, loadTeams, rawNotes, saveNotes, saveRole, saveTeamPrompt } from './roles.ts';
+import { refreshTeamGraphs } from './graph.ts';
 
 /**
  * Pages this server answers to. Anything else is a page on some other site
@@ -197,6 +198,7 @@ function state() {
       disabledSkills: t.disabledSkills,
       maxAgents: t.maxAgents,
       office: t.office,
+      graph: t.graph,
       hasLogo: Boolean(logoPath(t.id)),
       mcpServers: availableServers(t).map(({ id, label, note, source, auth, suggestWhen }) => ({ id, label, note, source: sourceLabel(source), auth, suggestWhen })),
       teamPrompt: t.teamPrompt,
@@ -726,6 +728,11 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
         });
         // A raised cap lets the queue start what now has room.
         if (body.maxAgents !== undefined) tick();
+        // Turned on: the first graph is made now, not when the next card starts.
+        if (body.graph === true) {
+          const team = getTeam(teamId);
+          if (team) refreshTeamGraphs(team);
+        }
         return json(res, 200, {});
       }
       if (req.method === 'POST') {

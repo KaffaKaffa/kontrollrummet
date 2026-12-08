@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { RepoInfo, Team } from './roles.ts';
 import { setExcluded } from './project.ts';
+import { linkGraph } from './graph.ts';
 
 const run = promisify(execFile);
 
@@ -91,6 +92,7 @@ export async function ensureWorktree(team: Team, repo: RepoInfo, subtaskId: numb
   linkLocalSkills(repo.path, path);
   // Several repos under one folder: the folder's own local skills too.
   if (team.repo !== repo.path) linkLocalSkills(team.repo, path);
+  linkGraph(team, repo.path, path);
   return { path, branch };
 }
 

@@ -279,6 +279,8 @@ export function saveTeamSettings(
     maxAgents?: number | null;
     /** Kontoret 3D's look: 'kontor' or 'verkstad'. */
     office?: string;
+    /** The code graph for this machine's checkouts; see graph.ts. */
+    graph?: boolean;
     people?: unknown;
     /** The local development environments, already checked (roles.ts cleanDevApps). */
     devApps?: DevApp[];
@@ -313,6 +315,11 @@ export function saveTeamSettings(
   if (input.office !== undefined) {
     if (input.office === 'verkstad') local.office = 'verkstad';
     else delete local.office;
+  }
+  // graphify is installed on this machine, or not: team.local.json.
+  if (input.graph !== undefined) {
+    if (input.graph === true) local.graph = true;
+    else delete local.graph;
   }
   // The people in the project are everyone's: team.json.
   if (input.people !== undefined) {
