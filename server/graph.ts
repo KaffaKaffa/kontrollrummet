@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { Team } from './roles.ts';
 import { setExcluded } from './project.ts';
+import { holdRestart } from './holds.ts';
 
 const run = promisify(execFile);
 
@@ -20,24 +21,31 @@ export const GRAPH_DIR = 'graphify-out';
 const STALE_MS = 30 * 60_000;
 
 const building = new Map<string, Promise<void>>();
+// A restart waits for a build, so it does not leave a half-written graph.
+holdRestart(() => building.size);
 
 /** Makes the checkout's graph again, one build per checkout at a time. Never throws. */
 export function refreshGraph(repo: string): Promise<void> {
   const busy = building.get(repo);
   if (busy) return busy;
-  const job = (async () => {
-    try {
-      setExcluded(repo, `/${GRAPH_DIR}`, true);
-      await run('graphify', ['extract', '.', '--code-only', '--no-viz'], { cwd: repo, timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 });
-    } catch (err) {
-      const e = err as NodeJS.ErrnoException;
-      if (e.code !== 'ENOENT') console.warn(`graphify i ${repo}: ${e.message.split('\n')[0]}`);
-    } finally {
-      building.delete(repo);
-    }
-  })();
+  // Removed only once it is in the map: a build that fails at once must not stay there for good.
+  const job = build(repo).finally(() => building.delete(repo));
   building.set(repo, job);
   return job;
+}
+
+async function build(repo: string) {
+  const opts = { cwd: repo, timeout: 10 * 60_000, maxBuffer: 16 * 1024 * 1024 };
+  try {
+    setExcluded(repo, `/${GRAPH_DIR}`, true);
+    await run('graphify', ['extract', '.', '--code-only', '--no-viz'], opts);
+    // extract stops at graph.json; GRAPH_REPORT.md comes from cluster-only.
+    // --no-label names the parts by their hubs instead of asking a model.
+    await run('graphify', ['cluster-only', '.', '--no-label', '--no-viz'], opts);
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    if (e.code !== 'ENOENT') console.warn(`graphify i ${repo}: ${e.message.split('\n')[0]}`);
+  }
 }
 
 /** Starts a build in the background when the checkout's graph is missing or old. */
