@@ -52,6 +52,27 @@ export function Section({ title, children, note }: { title: string; children: Re
   );
 }
 
+/** The code graph agents read before searching broadly, per project. */
+function TeamGraph({ team }: { team: Team }) {
+  const save = useAction();
+  return (
+    <Section
+      title="Kodgraf"
+      note={
+        <>
+          En karta över koden som agenterna läser innan de söker brett, gjord med graphify. Den byggs lokalt ur koden, utan att något skickas iväg och utan tokens, och görs om när den är äldre än en halvtimme och ett kort startar. Gör mest nytta i stora repon. Kräver att graphify finns på datorn: <code>uv tool install graphifyy</code> (paketet heter graphifyy, med två y).
+        </>
+      }
+    >
+      <label className="field-check">
+        <input type="checkbox" checked={team.graph} disabled={save.busy} onChange={(e) => void save.run(() => put(`/api/teams/${team.id}/settings`, { graph: e.target.checked }))} />
+        <span>Bygg en kodgraf för projektets repon</span>
+      </label>
+      {save.error && <span className="composer-error">{save.error}</span>}
+    </Section>
+  );
+}
+
 export function useAction() {
   const [state, setState] = useState<{ busy: boolean; error: string | null; done: string | null }>({ busy: false, error: null, done: null });
   const run = useCallback(async (fn: () => Promise<unknown>, done?: string) => {
@@ -867,6 +888,7 @@ export function ProjectSettings({ board, team, extra }: { board: Board; team: Te
         <>
           <General key={`${team.id}-${team.account}-${team.name}`} board={board} team={team} />
           <TeamCap board={board} team={team} />
+          <TeamGraph team={team} />
           <People key={`${team.id}-people`} team={team} />
           {extra}
           <Agents team={team} library={library} />

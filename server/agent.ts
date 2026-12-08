@@ -1,4 +1,5 @@
 import { consultantServers, consultantsSection } from './consultants.ts';
+import { linkGraph, refreshGraphIfStale } from './graph.ts';
 import { spawn, type ChildProcessWithoutNullStreams } from './proc.ts';
 import { createInterface } from 'node:readline';
 import { existsSync, mkdirSync } from 'node:fs';
@@ -493,6 +494,13 @@ async function launch(
       log(subtask.id, 'error', `Kunde inte skapa worktree: ${(err as Error).message}`);
       return;
     }
+  }
+
+  // The code graph: linked into a reused worktree too, and made again when old on every start.
+  if (team.graph) {
+    const repo = repoFor(team, role, subtask).path;
+    if (role.worktree && subtask.worktree) linkGraph(team, repo, subtask.worktree);
+    else refreshGraphIfStale(repo);
   }
 
   const token = issueToken(subtask.id);

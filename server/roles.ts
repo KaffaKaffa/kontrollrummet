@@ -298,6 +298,8 @@ export interface Team {
   maxAgents: number | null;
   /** How Kontoret 3D looks for this project: 'kontor' or 'verkstad' (the Christmas workshop). Local. */
   office: string;
+  /** A code graph (graphify) per checkout, linked into the cards' worktrees; see graph.ts. Local. */
+  graph: boolean;
   /** MCP servers defined for the team in team.json, by id. */
   mcpServers: Record<string, Record<string, unknown>>;
   /** Environment variables for MCP servers, read from these keychain services at launch. */
@@ -423,6 +425,7 @@ function loadTeam(id: string): Team {
     disabledSkills?: string[];
     maxAgents?: number;
     office?: string;
+    graph?: boolean;
     mcp?: Record<string, Record<string, unknown>>;
     secrets?: Record<string, string>;
     baseBranch?: string;
@@ -481,6 +484,7 @@ function loadTeam(id: string): Team {
     disabledSkills: config.disabledSkills ?? [],
     maxAgents: cleanCap(config.maxAgents),
     office: config.office === 'verkstad' ? 'verkstad' : 'kontor',
+    graph: config.graph === true,
     mcpServers: config.mcp ?? {},
     secrets: config.secrets ?? {},
     baseBranch: config.baseBranch ?? 'main',
