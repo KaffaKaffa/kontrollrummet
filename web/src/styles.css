@@ -5645,3 +5645,10 @@ button.link-chip {
 .question-option input { margin-top: 3px; }
 .question-desc { opacity: 0.75; }
 .question-other { width: 100%; }
+
+/* Updates from the public repo */
+.updates-body { display: grid; gap: 12px; padding: 0 20px 8px; }
+.updates-commits { list-style: none; margin: 0; padding: 0; max-height: 240px; overflow: auto; display: grid; gap: 6px; }
+.updates-commits li { display: flex; justify-content: space-between; gap: 12px; }
+.updates-subject { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.updates-conflicts { margin: 0; padding-left: 18px; }

@@ -52,16 +52,101 @@ export function allowedFor(subtaskId: number): string[] {
   return grantsFor(subtaskId).map((g) => (g.tool === 'Bash' ? `Bash(${g.what})` : g.tool));
 }
 
+/**
+ * What runs in front of the real command and that Claude Code looks through
+ * when it reads deny rules: VAR=x, env, timeout, nice, nohup, time, command.
+ * Without this a grant for `env -u X az …` would not lift the rule Claude Code
+ * still applies, and the owner's yes would end in a no again.
+ */
+interface Wrapper {
+  /** Options whose argument is the next word, unless attached (-uX, --unset=X). */
+  valued?: string[];
+  /** Words of its own before the command (timeout's duration). */
+  operands?: number;
+  /** Short options that only look the command up or tell about the wrapper, so nothing runs. */
+  lookup?: RegExp;
+}
+
+const WRAPPERS: Record<string, Wrapper> = {
+  env: { valued: ['-u', '--unset', '-C', '--chdir', '-P'] },
+  timeout: { valued: ['-s', '--signal', '-k', '--kill-after'], operands: 1 },
+  nice: { valued: ['-n', '--adjustment'] },
+  nohup: {},
+  // -V is GNU time's --version. Its -h is left alone: BSD time runs the command with it.
+  time: { valued: ['-o', '--output', '-f', '--format'], lookup: /^-V$/ },
+  command: { lookup: /[vV]/ },
+};
+
+/** With one of these a wrapper only prints about itself, so nothing after it runs. */
+const INFO = ['--help', '--version'];
+
+/** One shell word, quotes and escapes included, and the space after it. */
+const WORD = /^((?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])+)\s*/;
+const ASSIGNMENT = /^\w+=/;
+
+/** Whether the option's argument is the word after it. In a cluster (-iu X) the first valued letter decides. */
+function takesNext(option: string, valued: string[]): boolean {
+  if (option.startsWith('--')) return valued.includes(option);
+  const letters = option.slice(1).split('');
+  const at = letters.findIndex((l) => valued.includes(`-${l}`));
+  return at >= 0 && at === letters.length - 1;
+}
+
+/** The part without the assignments and wrappers in front of its command. */
+function unwrap(part: string): string {
+  let rest = part.trim();
+  const peek = () => WORD.exec(rest)?.[1];
+  const take = () => {
+    rest = rest.slice(WORD.exec(rest)?.[0].length ?? 0);
+  };
+  for (let word = peek(); word !== undefined; word = peek()) {
+    if (ASSIGNMENT.test(word)) {
+      take();
+      continue;
+    }
+    if (!Object.hasOwn(WRAPPERS, word)) break;
+    const { valued = [], operands = 0, lookup } = WRAPPERS[word];
+    const whole = rest;
+    take();
+    for (let option = peek(); option?.startsWith('-'); option = peek()) {
+      take();
+      if (option === '--') break;
+      if (INFO.includes(option) || (lookup && !option.startsWith('--') && lookup.test(option))) return whole;
+      if (takesNext(option, valued)) take();
+    }
+    for (let i = 0; i < operands; i++) take();
+  }
+  return rest;
+}
+
+/** A Bash rule's glob as a regex. A trailing " *" also takes the bare command, as in Claude Code. */
+function globToRegExp(glob: string): RegExp {
+  const esc = (s: string) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&');
+  const tail = glob.endsWith(' *');
+  const body = (tail ? glob.slice(0, -2) : glob).split('*').map(esc).join('.*');
+  return new RegExp(`^${body}${tail ? '(?: .*)?' : ''}$`, 's');
+}
+
 /** The NEVER rules a command hits, matched per part like Claude Code does (a && b; c | d). */
 export function neverRulesHit(command: string): string[] {
   const parts = command
     .split(/&&|\|\||;|\||\n/)
-    .map((p) => p.trim().replace(/^(?:\w+=\S*\s+)+/, ''))
+    .map(unwrap)
     .filter(Boolean);
   return NEVER.filter((rule) => {
     const glob = /^Bash\((.*)\)$/.exec(rule)?.[1];
     if (!glob) return false;
-    const re = new RegExp(`^${glob.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`, 's');
+    const re = globToRegExp(glob);
     return parts.some((p) => re.test(p));
   });
+}
+
+/**
+ * A Bash grant's lifts follow from its command, so they are worked out again on
+ * start: neverFor() compares rule texts, and a rule may have been reworded or
+ * the unwrapping fixed since the grant was saved. Down here since neverRulesHit
+ * needs the constants above.
+ */
+for (const grant of Object.values(grants).flat()) {
+  if (grant.tool === 'Bash') grant.lifts = neverRulesHit(grant.what);
 }

@@ -907,7 +907,7 @@ export function ProjectSettings({ board, team, extra }: { board: Board; team: Te
           <Section title="Repo och verktyg">
             <Checks only="repo" target={{ team: team.id }} />
           </Section>
-          {(team.azure || team.azureConfigDir) && <DevOpsProfile key={`${team.id}-${team.azureConfigDir}`} team={team} />}
+          {(team.azure || team.azureConfigDir || team.infraItems.some((i) => i.kind === 'azure')) && <DevOpsProfile key={`${team.id}-${team.azureConfigDir}`} team={team} />}
         </>
       )}
       {tab === 'apps' && <DevAppsTab key={team.id} team={team} apps={board.devApps[team.id] ?? []} />}

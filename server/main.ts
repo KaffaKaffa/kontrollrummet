@@ -34,6 +34,7 @@ import { basename, dirname, extname, join, normalize, resolve } from 'node:path'
 import { WebSocketServer } from 'ws';
 import { APP_ROOT, CLAUDE_BIN, DEV, HOST, PORT, TEAMS_DIR, WEB_DIST, expandHome } from './config.ts';
 import { OWNER } from './owner.ts';
+import { applyUpdate, resolveUpdateWithGodfather, skipUpdate, updateStatus } from './updates.ts';
 import { bus } from './bus.ts';
 import {
   addEvent,
@@ -263,6 +264,33 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   if (req.method === 'POST' && path === '/api/reveal') {
     const body = await readJson(req);
     if (!reveal(expandHome(text(body, 'path')))) throw new HttpError(404, 'finns inte');
+    return json(res, 200, {});
+  }
+
+  // ---- Updates from the public repo
+  if (req.method === 'GET' && path === '/api/updates') {
+    const refresh = new URL(req.url ?? '/', 'http://x').searchParams.has('refresh');
+    return json(res, 200, await updateStatus(refresh));
+  }
+  if (req.method === 'POST' && path === '/api/updates/apply') {
+    await readJson(req);
+    try {
+      return json(res, 200, await applyUpdate());
+    } catch (err) {
+      throw new HttpError(409, (err as Error).message);
+    }
+  }
+  if (req.method === 'POST' && path === '/api/updates/resolve') {
+    await readJson(req);
+    try {
+      return json(res, 201, await resolveUpdateWithGodfather());
+    } catch (err) {
+      throw new HttpError(409, (err as Error).message);
+    }
+  }
+  if (req.method === 'POST' && path === '/api/updates/skip') {
+    await readJson(req);
+    await skipUpdate();
     return json(res, 200, {});
   }
 
@@ -1091,6 +1119,8 @@ wss.on('connection', (socket) => {
 
 recoverConversations();
 startScheduler();
+// In the background: the web app asks for the result when it opens.
+void updateStatus();
 server.listen(PORT, HOST, () => {
   console.log(`Kontrollrummet på http://${HOST}:${PORT}${DEV ? ' (UI på http://localhost:5173)' : ''}`);
 });

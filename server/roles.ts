@@ -457,6 +457,10 @@ function loadTeam(id: string): Team {
           return { id: rid, path, baseBranch: config.baseBranches?.[rid] ?? detectBase(path) ?? baseBranch };
         })
       : [{ id: basename(root), path: root, baseBranch }];
+  const infraItems = config.infraItems ?? legacyInfraItems(config);
+  // The infrastructure list may name the project's az profile: used when none is set on its own.
+  const portalDir = config.azurePortalConfigDir ?? infraPortalDir(infraItems);
+  const devopsDir = config.azureConfigDir ?? portalDir;
   return {
     id,
     name: config.name ?? id,
@@ -471,8 +475,8 @@ function loadTeam(id: string): Team {
     repo: root,
     repos,
     account: getAccount(config.account).id,
-    azureConfigDir: config.azureConfigDir ? expandHome(config.azureConfigDir) : null,
-    azurePortalConfigDir: config.azurePortalConfigDir ? expandHome(config.azurePortalConfigDir) : null,
+    azureConfigDir: devopsDir ? expandHome(devopsDir) : null,
+    azurePortalConfigDir: portalDir ? expandHome(portalDir) : null,
     reviewer: [config.reviewer ?? []].flat(),
     disabledSkills: config.disabledSkills ?? [],
     maxAgents: cleanCap(config.maxAgents),
@@ -486,7 +490,7 @@ function loadTeam(id: string): Team {
     vms: config.vms ?? null,
     monitors: config.monitors ?? null,
     infra: config.infra ?? {},
-    infraItems: config.infraItems ?? legacyInfraItems(config),
+    infraItems,
     handoff: config.handoff ?? null,
     people: cleanPeople(config.people),
     roles,
@@ -724,6 +728,11 @@ export function appendNote(teamId: string, roleId: string, note: string, cardId:
  * The settings from before the list (fixed forms for Google, Cloudflare, Expo,
  * the Azure portal and the monitors), read as items until the list is saved.
  */
+/** The az profile for portal resources named in the infrastructure list (an item's AZURE_PORTAL_CONFIG_DIR). */
+function infraPortalDir(items: InfraItem[]): string | undefined {
+  return items.map((i) => i.env?.AZURE_PORTAL_CONFIG_DIR?.trim()).find(Boolean);
+}
+
 function legacyInfraItems(config: { infra?: InfraConfig; monitors?: MonitorConfig; azurePortalConfigDir?: string; azureConfigDir?: string }): InfraItem[] {
   const items: InfraItem[] = [];
   const { google, cloudflare, expo } = config.infra ?? {};
