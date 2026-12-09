@@ -6,6 +6,7 @@ import { onCardsCreated, onMessageCard } from './mcp.ts';
 import { startWatching } from './watch.ts';
 import { startMonitors } from './monitors.ts';
 import { startEconomy } from './economy.ts';
+import { startGrowth } from './growth.ts';
 import { startHandoff } from './handoff.ts';
 import { cardFinished, startStraySweep } from './strays.ts';
 import { cardLeftApps, startDevApps } from './devapps.ts';
@@ -67,6 +68,7 @@ export function startScheduler() {
   startWatching(tick);
   startMonitors();
   startEconomy();
+  startGrowth();
   startHandoff();
   startDevApps();
   startStraySweep();

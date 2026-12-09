@@ -128,6 +128,7 @@ import {
 import { delegateReview, planAction, submitTask, type PlanAction } from './actions.ts';
 import { handleDesk } from './desk.ts';
 import { getReleases } from './releases.ts';
+import { growthEnabled, growthView, isRefreshing, portfolio, refreshGrowth, setGrowthEnabled } from './growth.ts';
 import { economyEnabled, economyView, runSources, setEnabled } from './economy.ts';
 import { deployProd, deployTest, listJobs, prodPreview, releaseApproved } from './deploy.ts';
 import { checkPrNow, closerLookNow, ownerWroteTo, ownPrs } from './watch.ts';
@@ -205,6 +206,7 @@ function state() {
       teamPrompt: t.teamPrompt,
       hasReleases: Boolean(t.releases?.apps.length),
       economy: economyEnabled(t.id),
+      growth: growthEnabled(t.id),
       people: t.people,
       roles: t.roles,
     })),
@@ -504,6 +506,33 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
       throw new HttpError(409, (err as Error).message);
     }
   }
+
+  const gro = /^\/api\/teams\/([\w-]+)\/growth(\/refresh)?$/.exec(path);
+  if (gro) {
+    const [, teamId, refresh] = gro;
+    if (!getTeam(teamId)) throw new HttpError(404, 'teamet finns inte');
+    try {
+      if (req.method === 'GET' && !refresh) {
+        const view = growthView(teamId);
+        // First visit with a source and nothing read yet: read in the background.
+        if (view.enabled && view.state === 'fetching' && !isRefreshing(teamId)) void refreshGrowth(teamId).finally(() => bus.emit({ type: 'teams' }));
+        return json(res, 200, view);
+      }
+      if (req.method === 'PUT' && !refresh) {
+        const out = setGrowthEnabled(teamId, (await readJson(req)).enabled === true);
+        bus.emit({ type: 'teams' });
+        return json(res, 200, out);
+      }
+      if (req.method === 'POST' && refresh) {
+        await refreshGrowth(teamId);
+        return json(res, 200, growthView(teamId));
+      }
+    } catch (err) {
+      throw new HttpError(409, (err as Error).message);
+    }
+  }
+
+  if (req.method === 'GET' && path === '/api/portfolio') return json(res, 200, { rows: portfolio() });
 
   const rel = /^\/api\/teams\/([\w-]+)\/releases$/.exec(path);
   if (req.method === 'GET' && rel) {

@@ -91,6 +91,8 @@ export type InfraMonitor =
  * prompt, and edited by hand; agents are told every one. This Mac's:
  * team.local.json "infraItems".
  */
+export type InfraMetrics = { type: 'http'; url: string; secret?: string };
+
 export interface InfraItem {
   /** Short and stable: firebase, appinsights-prod. */
   id: string;
@@ -109,6 +111,8 @@ export interface InfraItem {
   check?: { env?: Record<string, string>; command: string[] };
   /** Production errors read from it on a schedule. */
   monitor?: InfraMonitor;
+  /** Business numbers read on a schedule for the Tillväxt page; aggregates only, never single customers. */
+  metrics?: InfraMetrics;
   /** Where it was found or who added it. */
   source?: string;
   /** An agent's suggestion that waits for the owner: not told to agents until approved. */
