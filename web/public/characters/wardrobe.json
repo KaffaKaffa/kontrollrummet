@@ -46,6 +46,11 @@
       "built": true
     },
     {
+      "id": "growth",
+      "label": "Tillväxt",
+      "built": true
+    },
+    {
       "id": "ios",
       "label": "iOS",
       "built": true
