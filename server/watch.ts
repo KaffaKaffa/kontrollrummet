@@ -241,6 +241,7 @@ async function checkPrs() {
   await checkFeedback().catch(() => undefined);
   closeIdleWatchers();
   closeSettledNotices();
+  await tidyWorktrees().catch(() => undefined);
 }
 
 /** A done card keeps its worktree this long, in case the owner has a last word for it. */
@@ -249,20 +250,31 @@ const TIDY_AFTER_MS = 30 * 60 * 1000;
 /**
  * A card that became done or failed gives its worktree back after a while: a
  * worktree for an app with node_modules and Pods is gigabytes, and a project
- * with a hundred done cards fills the disk. Only if the card is still settled
- * and nothing in it is uncommitted (git refuses otherwise). Woken again, the
- * card gets its worktree back from its branch.
+ * with a hundred done cards fills the disk. Swept in every PR round rather than
+ * on a timer of its own: a timer is lost when the server restarts, and then the
+ * worktree stayed for good. Woken again, the card gets its worktree back from
+ * its branch.
  */
-function tidyLater(subtaskId: number) {
-  setTimeout(() => {
-    const s = getSubtask(subtaskId);
-    if (!s?.worktree || (s.status !== 'done' && s.status !== 'failed') || isRunning(s.id)) return;
+const keptWorktrees = new Set<string>();
+
+async function tidyWorktrees() {
+  const cards = listSubtasks();
+  const busy = new Set(cards.filter((o) => o.status !== 'done' && o.status !== 'failed').map((o) => o.worktree));
+  // Woken since: when it is done again, it is tried again.
+  for (const w of busy) if (w) keptWorktrees.delete(w);
+  const now = Date.now();
+  for (const s of cards) {
+    if (!s.worktree || (s.status !== 'done' && s.status !== 'failed') || isRunning(s.id)) continue;
     // Another card working in the same folder (a tester on the author's worktree): leave it.
-    if (listSubtasks().some((o) => o.id !== s.id && o.worktree === s.worktree && o.status !== 'done' && o.status !== 'failed')) return;
-    void removeWorktree(s.worktree).then((removed) => {
-      if (removed) bus.emit({ type: 'event', event: addEvent(s.id, 'system', `Worktreen är borttagen för att spara plats. Branchen ${s.branch ?? ''} finns kvar och worktreen görs om om kortet väcks.`) });
-    });
-  }, TIDY_AFTER_MS);
+    if (busy.has(s.worktree) || keptWorktrees.has(s.worktree) || !existsSync(s.worktree)) continue;
+    if (now - Date.parse(s.updatedAt) < TIDY_AFTER_MS) continue;
+    const path = s.worktree;
+    // Asked again under the worktree's lock: a card woken since, or a tester started in the same folder, keeps it.
+    const idle = () => !listSubtasks().some((o) => o.worktree === path && (isRunning(o.id) || (o.status !== 'done' && o.status !== 'failed')));
+    if (await removeWorktree(path, idle)) {
+      bus.emit({ type: 'event', event: addEvent(s.id, 'system', `Worktreen är borttagen för att spara plats. Branchen ${s.branch ?? ''} finns kvar och worktreen görs om om kortet väcks.`) });
+    } else keptWorktrees.add(s.worktree); // changed in git: not tried again until the server restarts
+  }
 }
 
 /**
@@ -759,7 +771,6 @@ export function startWatching(onCardCreated: () => void = () => {}) {
     // A card done or failed may settle what a notice asked about: out of the inbox at once.
     if (before !== s.status && (s.status === 'done' || s.status === 'failed')) {
       closeSettledNotices();
-      tidyLater(s.id);
     }
     // A plan is carried out when the lead it was handed to says its task is done.
     if (before !== 'done' && s.status === 'done' && s.parentId == null) {

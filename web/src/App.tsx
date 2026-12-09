@@ -11,6 +11,7 @@ import { Godfather } from './godfather.tsx';
 import { UpdatesDialog } from './updates.tsx';
 import { Logo, NewProjectGuide, ProjectSettings } from './project.tsx';
 import { Releases } from './releases.tsx';
+import { Economy } from './economy.tsx';
 import { AppSettings } from './limits.tsx';
 import type { Director, Duty } from './office3d/director.ts';
 import { OFFICE_THEMES } from './office3d/themes.ts';
@@ -39,7 +40,7 @@ function useRoute() {
   // #/gudfadern and #/gudfadern/<conversation> belong to no team.
   if (route[0] === 'gudfadern')
     return { team: null, view: 'gudfadern', planId: null, cardId: null, agentId: null, consultantId: null, conversationId: route[1] ? Number(route[1]) : null } as const;
-  const view = route[1] === 'plans' ? 'plans' : route[1] === 'releases' ? 'releases' : route[1] === 'settings' ? 'settings' : 'office';
+  const view = route[1] === 'plans' ? 'plans' : route[1] === 'releases' ? 'releases' : route[1] === 'economy' ? 'economy' : route[1] === 'settings' ? 'settings' : 'office';
   const cardId =
     route[2] === 'card' ? Number(route[3]) : route[1] === 'board' && route[2] ? Number(route[2]) : null;
   const agentId = route[2] === 'agent' ? (route[3] ?? null) : null;
@@ -1327,6 +1328,11 @@ export function App() {
                 Releases
               </a>
             )}
+            {team.economy && (
+              <a href={`#/${team.id}/economy`} aria-current={view === 'economy' ? 'page' : undefined}>
+                Ekonomi
+              </a>
+            )}
             <a href={`#/${team.id}/settings`} aria-current={view === 'settings' ? 'page' : undefined}>
               Inställningar
             </a>
@@ -1356,6 +1362,8 @@ export function App() {
           <Plans board={teamBoard} openId={route.planId} />
         ) : view === 'settings' ? (
           <ProjectSettings board={board} team={teamBoard.team} />
+        ) : view === 'economy' ? (
+          <Economy team={teamBoard.team} board={teamBoard} loadEvents={loadEvents} />
         ) : view === 'releases' ? (
           <Releases team={teamBoard.team.id} jobs={teamBoard.jobs} />
         ) : (

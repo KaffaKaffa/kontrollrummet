@@ -87,6 +87,30 @@ export function useAction() {
   return { ...state, run };
 }
 
+/** The Ekonomi tab, off until the owner turns it on; on, the team gets an economist if it has none. */
+function EconomySwitch({ team }: { team: Team }) {
+  const act = useAction();
+  const toggle = () =>
+    act.run(async () => {
+      const out = (await put(`/api/teams/${team.id}/economy`, { enabled: !team.economy })) as { addedRole: string | null };
+      if (!team.economy) location.hash = `#/${team.id}/economy`;
+      return out;
+    });
+  return (
+    <Section
+      title="Ekonomi"
+      note="En flik med kostnader, intäkter, budgetar och vad prenumerationsplanerna kostar i drift. Ekonomen sköter den: du ställer in allt genom att be hen i klartext. Saknar teamet en ekonom läggs en till."
+    >
+      <div className="row">
+        <button type="button" className="btn" disabled={act.busy} onClick={() => void toggle()}>
+          {team.economy ? 'Stäng av Ekonomi-fliken' : 'Aktivera Ekonomi-fliken'}
+        </button>
+        {act.error && <span className="composer-error">{act.error}</span>}
+      </div>
+    </Section>
+  );
+}
+
 function General({ board, team }: { board: Board; team: Team }) {
   const [name, setName] = useState(team.name);
   const [baseBranch, setBaseBranch] = useState(team.baseBranch);
@@ -890,6 +914,7 @@ export function ProjectSettings({ board, team, extra }: { board: Board; team: Te
           <TeamCap board={board} team={team} />
           <TeamGraph team={team} />
           <People key={`${team.id}-people`} team={team} />
+          <EconomySwitch team={team} />
           {extra}
           <Agents team={team} library={library} />
           <Skills team={team} library={library} />

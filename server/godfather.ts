@@ -25,7 +25,7 @@ import {
   type EventKind,
 } from './db.ts';
 import { DESK_TOOLS, type DeskTool } from './desk.ts';
-import { requestApproval } from './mcp.ts';
+import { allowedInput, requestApproval } from './mcp.ts';
 import { pauseLeft, pauseUntil, readRateLimitEvent } from './usage.ts';
 import { openTerminal } from './terminal.ts';
 import { shownText } from './images.ts';
@@ -460,12 +460,13 @@ const APPROVE: DeskTool = {
 
 async function approve(id: number, a: Record<string, any>): Promise<string> {
   const { approval, answer } = requestApproval({ subtaskId: null, conversationId: id, team: '' }, String(a.tool_name), a.input);
-  log(id, 'status', `Väntar på ditt godkännande: ${approval.tool} ${approval.summary.slice(0, 200)}`);
-  const { allow, reason } = await answer;
-  log(id, 'status', allow ? 'Godkänt.' : `Nekat${reason ? `: ${reason}` : '.'}`);
+  const asks = approval.questions != null;
+  log(id, 'status', asks ? `Frågar dig: ${approval.summary.slice(0, 200)}` : `Väntar på ditt godkännande: ${approval.tool} ${approval.summary.slice(0, 200)}`);
+  const { allow, reason, answers } = await answer;
+  log(id, 'status', allow ? (asks ? 'Besvarat.' : 'Godkänt.') : `Nekat${reason ? `: ${reason}` : '.'}`);
   return JSON.stringify(
     allow
-      ? { behavior: 'allow', updatedInput: a.input }
+      ? { behavior: 'allow', updatedInput: allowedInput(a.input, answers) }
       : { behavior: 'deny', message: reason ?? `${OWNER} sa nej. Fortsätt utan det, eller fråga varför.` },
   );
 }

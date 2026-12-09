@@ -8,6 +8,7 @@ import { CLAUDE_BIN, PORT } from './config.ts';
 import { accountCap, hasRoomUnder } from './limits.ts';
 import { pauseLeft, pauseUntil, readRateLimitEvent } from './usage.ts';
 import { CONTROL_ROOM_TOOL_MS, claudeEnv, contextOf, describeTool, toolResultText, userLine } from './claude-run.ts';
+import { economySection } from './economy.ts';
 import { issueToken, releaseLocks, reportDenial, revokeToken, takeReport, toolGuide } from './mcp.ts';
 import { addGrant, allowedFor, neverFor } from './grants.ts';
 import { rulesFor } from './permissions.ts';
@@ -19,7 +20,7 @@ import { IMAGES_DIR, shownText } from './images.ts';
 import { infraEnv, infraSection } from './infra.ts';
 import { devAppsSection } from './devapps.ts';
 import { accountLabel, accountStatus, getAccount, hasSession, isFoundry } from './accounts.ts';
-import { ensureWorktree } from './worktree.ts';
+import { ensureWorktree, withWorktreeLock } from './worktree.ts';
 import { CHROME, serversFor, teamSecrets, wantsChrome } from './mcp-servers.ts';
 import { ANY_PR_URL, prNumberOf, providerFor } from './git.ts';
 
@@ -216,8 +217,9 @@ function systemPrompt(team: Team, role: Role, subtask: Subtask, prHow: string): 
         }`
       : '',
     infraSection(team),
+    economySection(team, role),
     role.kind === 'lead' || role.kind === 'bug' ? PLANNER_RULE : '',
-    `## Kontrollrummets verktyg\n\nAvsluta alltid ett kort med \`report\`.\n\n${toolGuide(role.kind)}`,
+    `## Kontrollrummets verktyg\n\nAvsluta alltid ett kort med \`report\`.\n\n${toolGuide(role, team)}`,
     '## Det här kortet',
     `Kort #${subtask.id}. Branch: ${subtask.branch ?? '(ingen)'}. Worktree: ${subtask.worktree ?? team.repo}. Basbranch: ${repoFor(team, role, subtask).baseBranch}.`,
     prHow,
@@ -483,6 +485,8 @@ async function launch(
   const role = team.roles.find((r) => r.id === agent);
   if (!role) throw new Error(`rollen ${agent} finns inte i teams/${team.id}/roles/`);
 
+  // A sweep removing this card's worktree right now finishes first; after that it sees the card running.
+  if (subtask.worktree) await withWorktreeLock(subtask.worktree, async () => undefined);
   // No worktree yet, or it was removed after the card was done: (re)make it.
   if (role.worktree && (!subtask.worktree || !existsSync(subtask.worktree))) {
     try {

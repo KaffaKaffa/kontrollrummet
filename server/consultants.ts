@@ -2,7 +2,9 @@ import type { Progress } from './consultations.ts';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { DATA_DIR, HOST, PORT, TEAMS_DIR } from './config.ts';
+import { accountEnv, TIERS } from './accounts.ts';
+import { spawn as spawnTool } from './proc.ts';
+import { CLAUDE_BIN, DATA_DIR, HOST, PORT, TEAMS_DIR } from './config.ts';
 import * as copilot from './copilot.ts';
 import { generateImage, IMAGE_MODEL, IMAGES_DIR, type GeneratedImage } from './images.ts';
 import { getTeam, type Team } from './roles.ts';
@@ -26,7 +28,7 @@ import { addNotice, copilotCreditsToday, getSubtask, recordCopilotUsage } from '
  * model's strengths. Some are asked over their API by the control room; the
  * rest through an MCP server the asking agent is given.
  */
-export type ApiProvider = 'openai' | 'gemini' | 'grok' | 'perplexity' | 'copilot' | 'foundry' | 'openai-compatible';
+export type ApiProvider = 'claude' | 'openai' | 'gemini' | 'grok' | 'perplexity' | 'copilot' | 'foundry' | 'openai-compatible';
 export type Provider = ApiProvider | 'runway' | 'elevenlabs' | 'suno' | 'meshy' | 'kling' | 'tripo' | 'rodin' | 'flux' | 'deepl' | 'stability';
 
 export interface Service {
@@ -40,6 +42,7 @@ export interface Service {
 }
 
 export const SERVICES: Service[] = [
+  { id: 'claude', label: 'Claude', via: 'api', note: 'Opus, Sonnet eller Haiku på projektets Claude-konto, utan nyckel. Passar som rådgivare åt agenterna', kinds: ['text'] },
   { id: 'openai', label: 'OpenAI', via: 'api', note: 'GPT och GPT Image', kinds: ['text', 'image'] },
   { id: 'gemini', label: 'Google Gemini', via: 'api', note: 'Gemini och Nano Banana', kinds: ['text', 'image'] },
   { id: 'grok', label: 'xAI Grok', via: 'api', note: 'Grok och Grok Imagine', kinds: ['text', 'image'] },
@@ -107,10 +110,12 @@ const parseTips = (raw: string | undefined): Tip[] =>
 const LIBRARY = join(import.meta.dirname, '..', 'library', 'consultants');
 const PORTRAITS = join(import.meta.dirname, '..', 'web', 'public', 'avatars');
 export const PROVIDERS: Provider[] = SERVICES.map((s) => s.id);
-export const API_PROVIDERS: ApiProvider[] = ['openai', 'gemini', 'grok', 'perplexity', 'copilot', 'foundry', 'openai-compatible'];
+export const API_PROVIDERS: ApiProvider[] = ['claude', 'openai', 'gemini', 'grok', 'perplexity', 'copilot', 'foundry', 'openai-compatible'];
 export const PROVIDER_LABEL = Object.fromEntries(SERVICES.map((s) => [s.id, s.label])) as Record<Provider, string>;
 /** Where a key is made, opened in the browser when the owner adds one. */
-export const KEY_PAGE: Record<ApiProvider, string> = {
+/** Providers asked with a key of their own; Claude runs on the project's account instead. */
+export type KeyedProvider = Exclude<ApiProvider, 'claude'>;
+export const KEY_PAGE: Record<KeyedProvider, string> = {
   openai: 'https://platform.openai.com/api-keys',
   gemini: 'https://aistudio.google.com/apikey',
   grok: 'https://console.x.ai',
@@ -121,7 +126,7 @@ export const KEY_PAGE: Record<ApiProvider, string> = {
   'openai-compatible': '',
 };
 /** Where each provider's key lives: an environment variable, else the keychain (macOS) or DPAPI (Windows). */
-export const KEY_SERVICE: Record<ApiProvider, { env: string; service: string }> = {
+export const KEY_SERVICE: Record<KeyedProvider, { env: string; service: string }> = {
   openai: { env: 'OPENAI_API_KEY', service: 'control-room-openai' },
   gemini: { env: 'GEMINI_API_KEY', service: 'control-room-gemini' },
   grok: { env: 'XAI_API_KEY', service: 'control-room-grok' },
@@ -132,6 +137,8 @@ export const KEY_SERVICE: Record<ApiProvider, { env: string; service: string }> 
 };
 
 function keyOf(provider: ApiProvider): string | null {
+  // Claude needs no key: it runs as `claude -p` on the project's own account.
+  if (provider === 'claude') return 'account';
   const k = KEY_SERVICE[provider];
   return process.env[k.env] || readSecret(k.service);
 }
@@ -358,6 +365,7 @@ export async function listModels(provider: Provider): Promise<string[]> {
   const key = keyOf(provider);
   if (!key) throw new Error(`ingen nyckel för ${PROVIDER_LABEL[provider]}`);
   // Perplexity has no model list to ask; its Sonar models.
+  if (provider === 'claude') return [...TIERS];
   if (provider === 'copilot') return (await copilot.models(key)).map((m) => m.id);
   if (provider === 'perplexity') return ['sonar', 'sonar-pro', 'sonar-reasoning-pro', 'sonar-deep-research'];
   if (provider === 'grok') {
@@ -383,6 +391,7 @@ export async function listModels(provider: Provider): Promise<string[]> {
 
 /** A sensible model for a new consultant: the newest flagship of its kind. */
 export async function defaultModel(provider: Provider, kind: ConsultantKind): Promise<string> {
+  if (provider === 'claude') return 'opus';
   const ids = await listModels(provider);
   if (provider === 'perplexity') return 'sonar-pro';
   if (provider === 'copilot') {
@@ -753,6 +762,87 @@ function saveImage(teamId: string, name: string, png: Buffer, saveTo?: string, w
   return image;
 }
 
+/**
+ * Questions per card to a Claude consultant (an advisor): it is asked at the
+ * forks, not at every step, so a few is enough and the cap keeps Opus cheap.
+ */
+export const ADVISOR_CAP = 3;
+
+/** How long Claude may think about one question before it is stopped. */
+const CLAUDE_MS = 10 * 60 * 1000;
+
+/**
+ * Claude as a consultant: `claude -p` on the project's own account, no key.
+ * No repo, no MCP servers and no tools (web search if the consultant may), so
+ * it only answers: the advisor pattern, where a Sonnet agent does the work and
+ * asks Opus at the forks. Streamed, so its thinking shows in the panel.
+ */
+function askClaude(c: Consultant, teamId: string, question: string, onProgress?: (p: Progress) => void): Promise<{ text: string; meta: string }> {
+  const tools = c.web ? ['WebSearch', 'WebFetch'] : [];
+  const args = [
+    '-p',
+    '--model', c.model,
+    '--input-format', 'stream-json',
+    '--output-format', 'stream-json',
+    '--verbose',
+    '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+    '--tools', tools.join(','),
+    ...(tools.length ? ['--allowedTools', ...tools] : []),
+    '--system-prompt', c.instructions,
+    '--no-session-persistence',
+  ];
+  return new Promise((resolve, reject) => {
+    const child = spawnTool(CLAUDE_BIN, args, { cwd: DATA_DIR, env: accountEnv(getTeam(teamId)?.account), stdio: ['pipe', 'pipe', 'pipe'] });
+    let buffer = '';
+    let err = '';
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      finish(() => reject(new Error(`${consultantWho(c)} svarade inte på ${CLAUDE_MS / 60_000} minuter`)));
+    }, CLAUDE_MS);
+    child.stderr.on('data', (chunk: Buffer) => {
+      err = (err + chunk.toString()).slice(-2000);
+    });
+    child.stdout.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString();
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        let msg: { type?: string; is_error?: boolean; result?: string; total_cost_usd?: number; message?: { content?: { type: string; text?: string; thinking?: string; name?: string; input?: { query?: string; url?: string } }[] } };
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (msg.type === 'assistant') {
+          for (const b of msg.message?.content ?? []) {
+            if (b.type === 'thinking' && b.thinking) onProgress?.({ thinking: `${b.thinking}\n\n` });
+            else if (b.type === 'tool_use' && b.input?.query) onProgress?.({ search: b.input.query });
+            else if (b.type === 'tool_use' && b.input?.url) onProgress?.({ source: { url: b.input.url } });
+          }
+        } else if (msg.type === 'result') {
+          const text = (msg.result ?? '').trim();
+          if (msg.is_error || !text) finish(() => reject(new Error(`${consultantWho(c)}: ${text || err.trim() || 'inget svar'}`)));
+          else {
+            onProgress?.({ answer: text });
+            finish(() => resolve({ text, meta: typeof msg.total_cost_usd === 'number' ? `${msg.total_cost_usd.toFixed(4)} USD (räknat som API-pris)` : '' }));
+          }
+          child.stdin.end();
+        }
+      }
+    });
+    child.on('error', (e) => finish(() => reject(e)));
+    child.on('close', (code) => finish(() => reject(new Error(`${consultantWho(c)} avslutades (${code}) utan svar${err.trim() ? `: ${err.trim()}` : ''}`))));
+    child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: question } })}\n`);
+  });
+}
+
 /** Gemini models that think first (2.5 and later). */
 const THINKS = /gemini-(2\.5|[3-9])/i;
 
@@ -806,7 +896,13 @@ export async function consult(
       return k;
     };
     const text =
-      c.provider === 'copilot'
+      c.provider === 'claude'
+        ? await (async () => {
+            const got = await askClaude(c, teamId, question, opts.onProgress);
+            meta = got.meta;
+            return got.text;
+          })()
+        : c.provider === 'copilot'
         ? await (async () => {
             const token = key('copilot');
             await copilotPrecheck(c, teamId, opts.subtaskId, token);
@@ -854,7 +950,11 @@ export function consultantsSection(teamId: string): string {
     (c) =>
       `- \`${c.id}\`: ${consultantWho(c)}${c.title ? `, ${c.title}` : ''}. ${isApi(c.provider) ? `${c.kind === 'image' ? 'Gör bilder.' : 'Svarar i text.'} (${PROVIDER_LABEL[c.provider]}${c.model ? ` ${c.model}` : ''}${c.web ? ', söker på webben' : ''})${c.provider === 'copilot' ? ` Kostar AI-credits (1 credit = 0,01 USD) mot en gräns på ${copilotLimits().card} per kort och ${copilotLimits().day} per dag; frågor med nycklar eller tokens nekas. Inga hemligheter, kunddata eller personuppgifter.` : ''}` : `${PROVIDER_LABEL[c.provider]} via MCP-servern \`${c.mcp || '?'}\`: kör \`consult\` först (för instruktionerna och ägarens samtycke), använd sedan serverns verktyg.`}${who(c)}${consent[c.consent]}`,
   );
-  return `## Konsulter\n\nSpecialister utanför teamet som du frågar med \`consult\`: en fråga i taget, med allt de behöver veta i frågan (de ser inte repot eller kortet). Du gör sedan jobbet med svaret: skriver in texten i repot, lägger bilden på plats. Skicka aldrig personuppgifter, kunddata eller hemligheter (nycklar, tokens, lösenord) till en konsult.\n\n${lines.join('\n')}`;
+  const advisors = list.filter((c) => c.provider === 'claude' && c.kind === 'text');
+  const advice = advisors.length
+    ? `\n\n### Rådgivare\n\n${advisors.map((c) => `\`${c.id}\``).join(' och ')} är rådgivare på en starkare modell. Du gör jobbet; rådgivaren ger råd vid vägvalen. Fråga med \`consult\`:\n\n1. **Innan du börjar** på något som inte är litet: din plan i punkter, vilka filer du ska ändra och varför. Inte för småfixar, texter eller rena följdändringar.\n2. **När du kör fast** eller står mellan två rimliga vägar: vad du försökt, vad som hände, alternativen.\n3. **Innan du säger klart** på något riskabelt (migreringar, säkerhet, behörigheter, betalningar, publika API:er, data som kan försvinna): vad du ändrat och hur du testat.\n\nRådgivaren ser inte repot. Ta med det som behövs: kortets mål, relevanta kodutdrag (korta), felmeddelanden. Svaret är Kör, Ändra eller Stopp: följ det, eller säg i din rapport varför du inte gör det. Högst ${ADVISOR_CAP} frågor per kort.`
+    : '';
+  return `## Konsulter\n\nSpecialister utanför teamet som du frågar med \`consult\`: en fråga i taget, med allt de behöver veta i frågan (de ser inte repot eller kortet). Du gör sedan jobbet med svaret: skriver in texten i repot, lägger bilden på plats. Skicka aldrig personuppgifter, kunddata eller hemligheter (nycklar, tokens, lösenord) till en konsult.\n\n${lines.join('\n')}${advice}`;
 }
 
 /** The consultant as the web app shows it. */

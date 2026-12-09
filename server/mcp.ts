@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { bus, type Approval } from './bus.ts';
+import { bus, type Approval, type AskQuestion } from './bus.ts';
 import { suggestRules } from './permissions.ts';
 import { OWNER, OWNERS } from './owner.ts';
 import { finishConsultation, progress, startConsultation } from './consultations.ts';
@@ -13,6 +13,7 @@ import {
   createSubtask,
   savePlan,
   getSubtask,
+  listLedger,
   listSubtasks,
   listTasks,
   updateSubtask,
@@ -22,12 +23,13 @@ import {
   type SubtaskStatus,
 } from './db.ts';
 import { attachImage, generateImage, IMAGE_MODEL, imagesAvailable } from './images.ts';
-import { API_PROVIDERS, consult, consultantWho, findConsultant, loadConsultants, PROVIDER_LABEL, type ApiProvider } from './consultants.ts';
+import { ADVISOR_CAP, API_PROVIDERS, consult, consultantWho, findConsultant, loadConsultants, PROVIDER_LABEL, type ApiProvider } from './consultants.ts';
 import { askPeer, replyPeer } from './handoff.ts';
 import { freePort } from './strays.ts';
 import { doneWithApp, onTellCard, useApp } from './devapps.ts';
 import { appendNote, findRole, getTeam, repoFor, who, whoIn, type Role, type RoleKind, type Team } from './roles.ts';
 import { sleepVm, vmFor, wakeVm } from './vms.ts';
+import { configure, economyEnabled, economyView, isEconomist, record, runSources, saveReport } from './economy.ts';
 import { suggestInfra } from './infra.ts';
 
 /**
@@ -187,15 +189,22 @@ export function unlockDeploy(resource: string) {
 
 // ---------------------------------------------------------------- approvals
 
-const pending = new Map<string, { approval: Approval; resolve: (allow: boolean, reason?: string) => void }>();
+/** The owner's answer; answers only for AskUserQuestion, keyed by question text. */
+export interface Decision {
+  allow: boolean;
+  reason?: string;
+  answers?: Record<string, string>;
+}
+
+const pending = new Map<string, { approval: Approval; resolve: (d: Decision) => void }>();
 
 export const listApprovals = () => [...pending.values()].map((p) => p.approval);
 
-export function decideApproval(id: string, allow: boolean, reason?: string) {
+export function decideApproval(id: string, allow: boolean, reason?: string, answers?: Record<string, string>) {
   const p = pending.get(id);
   if (!p) return false;
   pending.delete(id);
-  p.resolve(allow, reason);
+  p.resolve({ allow, reason, ...(allow && answers ? { answers } : {}) });
   bus.emit({ type: 'approval-done', id });
   return true;
 }
@@ -204,7 +213,7 @@ export function decideApproval(id: string, allow: boolean, reason?: string) {
 const APPROVAL_TIMEOUT = 4 * 60 * 60 * 1000;
 const NO_ANSWER = 'Ingen svarade än.';
 
-function askApproval(subtask: Subtask, tool: string, input: unknown): Promise<{ allow: boolean; reason?: string }> {
+function askApproval(subtask: Subtask, tool: string, input: unknown): Promise<Decision> {
   const asked = requestApproval({ subtaskId: subtask.id, team: subtask.team }, tool, input);
   bus.emit({ type: 'event', event: addEvent(subtask.id, 'status', `Väntar på ditt godkännande: ${tool} ${asked.approval.summary.slice(0, 200)}`) });
   return asked.answer;
@@ -216,8 +225,11 @@ export function requestApproval(
   tool: string,
   input: unknown,
   denied?: string,
-): { approval: Approval; answer: Promise<{ allow: boolean; reason?: string }> } {
-  const detail =
+): { approval: Approval; answer: Promise<Decision> } {
+  const questions = tool === 'AskUserQuestion' ? askedQuestions(input) : undefined;
+  const detail = questions
+    ? questions.map((q) => q.question).join('\n')
+    :
     input && typeof input === 'object'
       ? String((input as Record<string, unknown>).command ?? (input as Record<string, unknown>).file_path ?? JSON.stringify(input))
       : String(input);
@@ -229,21 +241,38 @@ export function requestApproval(
     ...(tool === 'Bash' ? { suggestedRules: suggestRules(detail) } : {}),
     at: new Date().toISOString(),
     ...(denied ? { denied } : {}),
+    ...(questions ? { questions } : {}),
   };
-  const answer = new Promise<{ allow: boolean; reason?: string }>((resolve) => {
+  const answer = new Promise<Decision>((resolve) => {
     // Nothing waits on a denial, so it stays until the owner has seen it.
     const timer = denied ? undefined : setTimeout(() => decideApproval(approval.id, false, NO_ANSWER), APPROVAL_TIMEOUT);
     pending.set(approval.id, {
       approval,
-      resolve: (allow, reason) => {
+      resolve: (d) => {
         clearTimeout(timer);
-        resolve({ allow, reason });
+        resolve(d);
       },
     });
     bus.emit({ type: 'approval', approval });
   });
   return { approval, answer };
 }
+
+/** The questions of an AskUserQuestion call, or undefined if the input is not shaped like one. */
+function askedQuestions(input: unknown): AskQuestion[] | undefined {
+  const qs = (input as { questions?: unknown } | null)?.questions;
+  if (!Array.isArray(qs) || !qs.length) return undefined;
+  return qs.map((q: any) => ({
+    question: String(q?.question ?? ''),
+    ...(q?.header ? { header: String(q.header) } : {}),
+    multiSelect: q?.multiSelect === true,
+    options: Array.isArray(q?.options) ? q.options.map((o: any) => ({ label: String(o?.label ?? ''), ...(o?.description ? { description: String(o.description) } : {}) })) : [],
+  }));
+}
+
+/** What Claude Code runs after a yes: the input as asked, with the owner's answers to AskUserQuestion. */
+export const allowedInput = (input: unknown, answers?: Record<string, string>) =>
+  answers ? { ...(input as Record<string, unknown>), answers } : input;
 
 /**
  * Claude Code said no to a card on its own, without asking: a NEVER rule or auto
@@ -295,6 +324,7 @@ function checkPlan(raw: unknown, ctx: Ctx): string {
 
 /** Card and consultant pairs the owner has said yes to, for consent once per card. */
 const consented = new Set<string>();
+const advised = new Map<string, number>();
 
 // ---------------------------------------------------------------- tools
 
@@ -308,6 +338,8 @@ interface Tool {
   name: string;
   description: string;
   kinds: RoleKind[] | 'all';
+  /** Narrows it further to roles that pass, such as the economist. */
+  only?: (role: Role, team: Team) => boolean;
   inputSchema: Record<string, unknown>;
   run: (args: Record<string, any>, ctx: Ctx) => Promise<string> | string;
 }
@@ -373,7 +405,7 @@ function loginOf(raw: unknown): Login | null {
   const r = raw as Record<string, unknown>;
   const what = typeof r.what === 'string' ? r.what.trim() : '';
   if (!what) return null;
-  const fix = typeof r.fix === 'string' && /^(login-claude|login-foundry|login-host:(github|azure)|azure-profile|azure-portal|infra:[\w-]+|mcp-[\w.-]+)$/.test(r.fix.trim()) ? r.fix.trim() : undefined;
+  const fix = typeof r.fix === 'string' && /^(login-claude|login-foundry|login-host:(github|azure)|azure-profile|azure-portal|infra:[\w-]+|mcp-[\w.-]+|key:control-room-[\w.-]+)$/.test(r.fix.trim()) ? r.fix.trim() : undefined;
   const url = typeof r.url === 'string' && /^https:\/\//.test(r.url.trim()) ? r.url.trim() : undefined;
   return { what, ...(fix ? { fix } : {}), ...(url ? { url } : {}) };
 }
@@ -414,7 +446,7 @@ const TOOLS: Tool[] = [
             fix: {
               type: 'string',
               description:
-                'Om det loggas in med ett kommando: "login-host:github" (gh), "login-host:azure" (az), "azure-profile" (projektets az-profil för DevOps), "azure-portal" (projektets az-profil för Azure-portalen), "infra:<post-id>" (en post under Infrastruktur, står i din prompt), "mcp-<server-id>" (en MCP-server), "login-claude" (Claude-kontot), "login-foundry" (Foundry-kontot: nyckel eller az login).',
+                'Om det loggas in med ett kommando: "login-host:github" (gh), "login-host:azure" (az), "azure-profile" (projektets az-profil för DevOps), "azure-portal" (projektets az-profil för Azure-portalen), "infra:<post-id>" (en post under Infrastruktur, står i din prompt), "mcp-<server-id>" (en MCP-server), "login-claude" (Claude-kontot), "login-foundry" (Foundry-kontot: nyckel eller az login), "key:control-room-<namn>" (en API-nyckel som saknas: ägaren får en knapp som öppnar en dold prompt och sparar nyckeln i nyckelringen under det namnet; sätt url till sidan där nyckeln skapas).',
             },
             url: { type: 'string', description: 'Annars: sidan där man loggar in i webbläsaren.' },
           },
@@ -844,6 +876,11 @@ const TOOLS: Tool[] = [
       }
       // The owner's consent: every question, the first on this card, or never.
       const mark = `${ctx.subtask.id}:${target.id}`;
+      if (target.provider === 'claude') {
+        const n = advised.get(mark) ?? 0;
+        if (n >= ADVISOR_CAP) throw new Error(`Du har redan frågat ${consultantWho(target)} ${ADVISOR_CAP} gånger på det här kortet. Bestäm själv, eller fråga ${OWNER} med report needs-you om det är ett vägval som inte är ditt.`);
+        advised.set(mark, n + 1);
+      }
       if (target.consent === 'always' || (target.consent === 'session' && !consented.has(mark))) {
         const { allow, reason } = await askApproval(ctx.subtask, `Fråga ${consultantWho(target)}`, { command: question });
         if (!allow) throw new Error(`${OWNER} sa nej till frågan${reason ? `: ${reason}` : ''}. Gör utan konsulten, eller fråga ${OWNER} hur.`);
@@ -959,14 +996,14 @@ const TOOLS: Tool[] = [
       required: ['tool_name', 'input'],
     },
     run: async (a, ctx) => {
-      const { allow, reason } = await askApproval(ctx.subtask, String(a.tool_name), a.input);
+      const { allow, reason, answers } = await askApproval(ctx.subtask, String(a.tool_name), a.input);
       bus.emit({
         type: 'event',
         event: addEvent(ctx.subtask.id, 'status', allow ? `Godkänt av ${OWNER}.` : `Nekat${reason ? `: ${reason}` : '.'}`),
       });
       return JSON.stringify(
         allow
-          ? { behavior: 'allow', updatedInput: a.input }
+          ? { behavior: 'allow', updatedInput: allowedInput(a.input, answers) }
           : {
               behavior: 'deny',
               message:
@@ -979,16 +1016,16 @@ const TOOLS: Tool[] = [
   },
 ];
 
-export function toolsFor(kind: RoleKind): Tool[] {
-  return TOOLS.filter((t) => t.kinds === 'all' || t.kinds.includes(kind));
+export function toolsFor(role: Role, team: Team): Tool[] {
+  return TOOLS.filter((t) => (t.kinds === 'all' || t.kinds.includes(role.kind)) && (!t.only || t.only(role, team)));
 }
 
 /**
  * What a role can do here, for its system prompt: one line per tool. The full
  * description comes with the tool itself, so it is not paid for twice.
  */
-export function toolGuide(kind: RoleKind): string {
-  return toolsFor(kind)
+export function toolGuide(role: Role, team: Team): string {
+  return toolsFor(role, team)
     .filter((t) => t.name !== 'approve')
     .map((t) => `- \`mcp__control-room__${t.name}\`: ${t.description.split(/(?<=\.)\s/)[0]}`)
     .join('\n');
@@ -1004,7 +1041,7 @@ interface RpcRequest {
 }
 
 async function handle(msg: RpcRequest, ctx: Ctx): Promise<unknown | undefined> {
-  const tools = toolsFor(ctx.role.kind);
+  const tools = toolsFor(ctx.role, ctx.team);
   switch (msg.method) {
     case 'initialize':
       return {
@@ -1079,3 +1116,117 @@ export async function handleMcp(req: IncomingMessage, res: ServerResponse, body:
   res.writeHead(200, { 'content-type': 'application/json' });
   res.end(JSON.stringify(Array.isArray(body) ? out : out[0]));
 }
+
+// ---------------------------------------------------------------- the economy tab
+
+const economist = (role: Role, team: Team) => isEconomist(role) && economyEnabled(team.id);
+
+const ECONOMY_TOOLS: Tool[] = [
+  {
+    name: 'economy_read',
+    kinds: 'all',
+    only: economist,
+    description:
+      'Läs projektets ekonomi: inställningen (källor, budgetar, planer, anteckningar), summor per månad och kategori för de senaste 12 månaderna, månadens prognos, budgetläget, planernas marginal, mått, källornas status och de senaste posterna. Ange months för rader per post (bara de månaderna).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        rows: { type: 'boolean', description: 'Ta med de senaste posterna rad för rad.' },
+        months: { type: 'array', items: { type: 'string', pattern: '^\\d{4}-\\d{2}$' }, description: 'Månader (YYYY-MM) att ta med alla poster för, rad för rad.' },
+        scripts: { type: 'boolean', description: 'Ta med källornas skript.' },
+      },
+    },
+    run: (a, ctx) => {
+      const v = economyView(ctx.team.id);
+      const months = Array.isArray(a.months) ? a.months.filter((m): m is string => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m)) : [];
+      const out = {
+        ...v,
+        sources: v.sources.map(({ scriptText, ...s }) => (a.scripts ? { ...s, scriptText } : s)),
+        reports: v.reports.map(({ body, ...r }) => r),
+        recent: a.rows ? v.recent : undefined,
+        rows: months.length ? listLedger(ctx.team.id, [...months].sort()[0]).filter((r) => months.includes(r.date.slice(0, 7))) : undefined,
+      };
+      return JSON.stringify(out, null, 1);
+    },
+  },
+  {
+    name: 'economy_configure',
+    kinds: 'all',
+    only: economist,
+    description:
+      'Ställ in Ekonomi-fliken: lägg till eller ändra källor, budgetar och planer (per id; bara fälten du skickar ändras), ta bort per id, och spara anteckningar. En källa med script får sitt skript sparat i economy/sources/<id>.sh.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sources: {
+          type: 'array',
+          description: 'Källor: {id, title, kind: "cost"|"revenue", script (bash som skriver ut JSON), env ({"NAMN": "secret:<nyckelringstjänst>"} eller ett värde), every: "daily"|"manual", notes}.',
+          items: { type: 'object' },
+        },
+        budgets: { type: 'array', description: 'Budgetar: {id, title, category (null = alla kostnader), monthly (SEK)}.', items: { type: 'object' } },
+        plans: {
+          type: 'array',
+          description: 'Planer: {id, name, priceMonthly (SEK ex moms per månad), channel, feePercent, subscribers, costPerSubscriber (SEK per månad), assumptions}.',
+          items: { type: 'object' },
+        },
+        remove: { type: 'object', description: '{sources: [id], budgets: [id], plans: [id]}' },
+        notes: { type: 'string', description: 'Ersätter anteckningarna helt.' },
+      },
+    },
+    run: (a, ctx) => {
+      const out = configure(ctx.team.id, a);
+      bus.emit({ type: 'teams' });
+      return out;
+    },
+  },
+  {
+    name: 'economy_record',
+    kinds: 'all',
+    only: economist,
+    description:
+      'Bokför poster för hand: en betalning utanför Stripe, en faktura, en engångskostnad, eller mått. Samma key i samma source skrivs över; remove tar bort per key.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source: { type: 'string', description: 'Standard "manual".' },
+        kind: { type: 'string', enum: ['cost', 'revenue'] },
+        entries: { type: 'array', items: { type: 'object' }, description: '{date, amount, currency, item, category, key, plan, note}' },
+        metrics: { type: 'array', items: { type: 'object' }, description: '{name, date, value}' },
+        remove: { type: 'array', items: { type: 'string' }, description: 'Keys att ta bort ur source.' },
+      },
+    },
+    run: async (a, ctx) => {
+      const out = await record(ctx.team.id, a);
+      bus.emit({ type: 'teams' });
+      return out;
+    },
+  },
+  {
+    name: 'economy_run_source',
+    kinds: 'all',
+    only: economist,
+    description: 'Kör en källa (eller alla) nu och bokför det den skriver ut. Använd för att testa ett nytt eller ändrat skript; felet kommer tillbaka.',
+    inputSchema: { type: 'object', properties: { source: { type: 'string', description: 'Källans id; utelämna för alla.' } } },
+    run: async (a, ctx) => {
+      const out = await runSources(ctx.team.id, a.source ? String(a.source) : undefined, { byEconomist: true });
+      bus.emit({ type: 'teams' });
+      return Object.entries(out)
+        .map(([id, s]) => (s.ok ? `${id}: ok, ${s.rows} rader` : `${id}: FEL\n${s.error}`))
+        .join('\n') || 'Inga källor.';
+    },
+  },
+  {
+    name: 'economy_save_report',
+    kinds: 'all',
+    only: economist,
+    description: 'Spara en rapport (analys, prognos, budgetförslag, prisförslag) i Ekonomi-fliken. Markdown, slutsatsen först.',
+    inputSchema: { type: 'object', properties: { title: { type: 'string' }, body: { type: 'string' } }, required: ['title', 'body'] },
+    run: (a, ctx) => {
+      const file = saveReport(ctx.team.id, String(a.title), String(a.body));
+      bus.emit({ type: 'teams' });
+      return `Sparad som ${file}.`;
+    },
+  },
+];
+
+TOOLS.push(...ECONOMY_TOOLS);

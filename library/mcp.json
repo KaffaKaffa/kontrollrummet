@@ -34,6 +34,13 @@
     "suggestWhen": [],
     "config": { "type": "http", "url": "https://mcp.linear.app/mcp" }
   },
+  "stripe": {
+    "label": "Stripe",
+    "note": "Läsa och ändra i Stripe: kunder, produkter, priser, prenumerationer, fakturor och betalningar. Loggas in med OAuth mot rätt Stripe-konto.",
+    "auth": "oauth",
+    "suggestWhen": ["ekonom"],
+    "config": { "type": "http", "url": "https://mcp.stripe.com" }
+  },
   "context7": {
     "label": "Context7",
     "note": "Aktuell dokumentation för bibliotek och ramverk, i stället för att gissa API:er.",

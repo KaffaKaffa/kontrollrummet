@@ -139,6 +139,8 @@ export interface Team {
   graph: boolean;
   teamPrompt: string;
   hasReleases: boolean;
+  /** The Ekonomi tab is on. */
+  economy: boolean;
   /** The people in the project: who merges, decides, reviews. */
   people: { name: string; account?: string; does?: string }[];
   roles: Role[];
@@ -222,6 +224,15 @@ export interface Approval {
   suggestedRules?: string[];
   /** Claude Code already said no on its own; a yes allows it on the card and runs it again. */
   denied?: string;
+  /** AskUserQuestion: questions to answer rather than a tool to allow. */
+  questions?: AskQuestion[];
+}
+
+export interface AskQuestion {
+  question: string;
+  header?: string;
+  multiSelect?: boolean;
+  options: { label: string; description?: string }[];
 }
 
 /** One question to a consultant: who asked, its reasoning and searches, and the answer (server/consultations.ts). */
@@ -594,7 +605,7 @@ export async function post(path: string, body: unknown = {}): Promise<unknown> {
   return data;
 }
 
-export type ConsultantProvider = 'openai' | 'gemini' | 'grok' | 'perplexity' | 'copilot' | 'foundry' | 'openai-compatible' | 'runway' | 'elevenlabs' | 'suno' | 'meshy' | 'kling' | 'tripo' | 'rodin' | 'flux' | 'deepl' | 'stability';
+export type ConsultantProvider = 'claude' | 'openai' | 'gemini' | 'grok' | 'perplexity' | 'copilot' | 'foundry' | 'openai-compatible' | 'runway' | 'elevenlabs' | 'suno' | 'meshy' | 'kling' | 'tripo' | 'rodin' | 'flux' | 'deepl' | 'stability';
 
 /** A specialist outside the office, asked over an API: a lawyer, an illustrator. */
 export interface Consultant {

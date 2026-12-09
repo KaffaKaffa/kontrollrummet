@@ -4,7 +4,6 @@ import {
   consultantTemplates,
   consultantView,
   drawPortrait,
-  API_PROVIDERS,
   KEY_PAGE,
   SERVICES,
   KEY_SERVICE,
@@ -23,7 +22,7 @@ import {
   removeConsultant,
   saveConsultant,
   type Consultant,
-  type ApiProvider,
+  type KeyedProvider,
   type Provider,
 } from './consultants.ts';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -128,6 +127,7 @@ import {
 import { delegateReview, planAction, submitTask, type PlanAction } from './actions.ts';
 import { handleDesk } from './desk.ts';
 import { getReleases } from './releases.ts';
+import { economyEnabled, economyView, runSources, setEnabled } from './economy.ts';
 import { deployProd, deployTest, listJobs, prodPreview, releaseApproved } from './deploy.ts';
 import { checkPrNow, closerLookNow, ownerWroteTo, ownPrs } from './watch.ts';
 import { figmaTitle } from './figma.ts';
@@ -200,9 +200,10 @@ function state() {
       office: t.office,
       graph: t.graph,
       hasLogo: Boolean(logoPath(t.id)),
-      mcpServers: availableServers(t).map(({ id, label, note, source, auth, suggestWhen }) => ({ id, label, note, source: sourceLabel(source), auth, suggestWhen })),
+      mcpServers: availableServers(t).map((s) => ({ id: s.id, label: s.label, note: s.note, source: sourceLabel(s), auth: s.auth, suggestWhen: s.suggestWhen })),
       teamPrompt: t.teamPrompt,
       hasReleases: Boolean(t.releases?.apps.length),
+      economy: economyEnabled(t.id),
       people: t.people,
       roles: t.roles,
     })),
@@ -461,6 +462,29 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     }
   }
 
+  const eco = /^\/api\/teams\/([\w-]+)\/economy(\/refresh)?$/.exec(path);
+  if (eco) {
+    const [, teamId, refresh] = eco;
+    if (!getTeam(teamId)) throw new HttpError(404, 'teamet finns inte');
+    try {
+      if (req.method === 'GET' && !refresh) return json(res, 200, economyView(teamId));
+      if (req.method === 'PUT' && !refresh) {
+        const body = await readJson(req);
+        const out = setEnabled(teamId, body.enabled === true);
+        bus.emit({ type: 'teams' });
+        return json(res, 200, out);
+      }
+      if (req.method === 'POST' && refresh) {
+        void runSources(teamId)
+          .catch((err) => console.warn(`[economy] ${(err as Error).message}`))
+          .finally(() => bus.emit({ type: 'teams' }));
+        return json(res, 202, {});
+      }
+    } catch (err) {
+      throw new HttpError(409, (err as Error).message);
+    }
+  }
+
   const rel = /^\/api\/teams\/([\w-]+)\/releases$/.exec(path);
   if (req.method === 'GET' && rel) {
     const force = new URL(req.url ?? '/', 'http://x').searchParams.has('refresh');
@@ -616,8 +640,8 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   }
   if (req.method === 'POST' && path === '/api/consultants/key') {
     // The owner pastes the key at a hidden prompt; it goes to the keychain (macOS) or DPAPI (Windows), never to a file here.
-    const provider = text(await readJson(req), 'provider') as ApiProvider;
-    if (!API_PROVIDERS.includes(provider)) throw new HttpError(400, 'leverantören har ingen API-nyckel här');
+    const provider = text(await readJson(req), 'provider') as KeyedProvider;
+    if (!(provider in KEY_SERVICE)) throw new HttpError(400, 'leverantören har ingen API-nyckel här');
     openTerminal({
       banner: `API-nyckel för ${PROVIDER_LABEL[provider]} till kontrollrummets konsulter. Skapa en nyckel på sidan som öppnas, kopiera den och klistra in här.`,
       url: KEY_PAGE[provider],
@@ -879,7 +903,11 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
       for (const rule of rules)
         addRule(body.scope === 'global' ? 'global' : 'team', open.team, rule, { ...(open.subtaskId != null ? { card: open.subtaskId } : {}), command: open.summary.slice(0, 200) });
     }
-    const ok = decideApproval(approval[1], body.allow === true, typeof body.reason === 'string' ? body.reason : undefined);
+    const answers =
+      body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers)
+        ? Object.fromEntries(Object.entries(body.answers as Record<string, unknown>).map(([q, a]) => [q, String(a)]))
+        : undefined;
+    const ok = decideApproval(approval[1], body.allow === true, typeof body.reason === 'string' ? body.reason : undefined, answers);
     if (!ok) throw new HttpError(404, 'frågan är redan besvarad');
     return json(res, 200, {});
   }
@@ -945,6 +973,15 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
       // The fix the card's own ask names, run for the card's project and account.
       const fix = subtask.ask?.login?.fix;
       if (!fix) throw new HttpError(409, 'kortet väntar inte på en inloggning');
+      if (fix.startsWith('key:')) {
+        // A missing API key: pasted at a hidden prompt, straight into the keychain.
+        openTerminal({
+          banner: `${subtask.ask?.login?.what ?? 'API-nyckel'}. Skapa nyckeln${subtask.ask?.login?.url ? ' på sidan som öppnas' : ''}, kopiera den och klistra in här.`,
+          url: subtask.ask?.login?.url,
+          secret: { service: fix.slice(4), prompt: 'Klistra in nyckeln (den syns inte när du klistrar) och tryck Enter:' },
+        });
+        return json(res, 200, { message: 'Klistra in nyckeln i Terminal-fönstret och tryck sedan Fortsätt.' });
+      }
       try {
         await fixCheck(targetForTeam(subtask.team), fix);
         return json(res, 200, { message: 'Logga in i Terminal-fönstret och tryck sedan Fortsätt.' });

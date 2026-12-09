@@ -1,11 +1,14 @@
 import { execFile } from './proc.ts';
-import { existsSync, mkdirSync, readdirSync, symlinkSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
+import { DATA_DIR } from './config.ts';
 import { promisify } from 'node:util';
 import type { RepoInfo, Team } from './roles.ts';
 import { setExcluded } from './project.ts';
 
 const run = promisify(execFile);
+/** Files outside git from removed worktrees, one tgz per card. */
+const ARCHIVE_DIR = join(DATA_DIR, 'worktree-arkiv');
 
 /** "Lägg till en rad i loggen" → "lagg-till-en-rad-i-loggen", capped. */
 export function slug(text: string): string {
@@ -100,15 +103,52 @@ export const isCardWorktree = (path: string) => /[/\\]\.claude[/\\]worktrees[/\\
 /**
  * Removes a done card's worktree to give the disk back (node_modules, Pods,
  * builds: gigabytes each). The branch stays, so the card can be picked up again.
- * Git refuses when anything in it is changed or untracked, and then it stays:
- * nothing that is not in git is ever thrown away.
+ * What is in git and changed keeps it where it is. Files outside git (a tester's
+ * screenshots, a designer's sketches) are packed into the archive first: a
+ * tester's worktree almost always has some, and would otherwise never go.
  */
-export async function removeWorktree(path: string): Promise<boolean> {
-  if (!isCardWorktree(path) || !existsSync(path)) return false;
+const locks = new Map<string, Promise<unknown>>();
+
+/**
+ * Runs fn alone for the worktree at path: removing it and starting an agent in it
+ * queue behind each other, so a sweep never removes a folder an agent just took.
+ */
+export function withWorktreeLock<T>(path: string, fn: () => Promise<T>): Promise<T> {
+  const next = (locks.get(path) ?? Promise.resolve()).catch(() => undefined).then(fn);
+  locks.set(path, next);
+  void next.finally(() => {
+    if (locks.get(path) === next) locks.delete(path);
+  }).catch(() => undefined);
+  return next;
+}
+
+/** idle is asked again under the lock, right before anything is touched: false leaves the worktree be. */
+export function removeWorktree(path: string, idle: () => boolean): Promise<boolean> {
+  if (!isCardWorktree(path)) return Promise.resolve(false);
+  return withWorktreeLock(path, () => removeNow(path, idle));
+}
+
+async function removeNow(path: string, idle: () => boolean): Promise<boolean> {
+  if (!existsSync(path) || !idle()) return false;
   try {
+    const status = (await run('git', ['status', '--porcelain'], { cwd: path })).stdout;
+    const lines = status.split('\n').filter(Boolean);
+    if (lines.some((l) => !l.startsWith('??'))) return false;
+    if (lines.length) {
+      mkdirSync(ARCHIVE_DIR, { recursive: true });
+      const files = (await run('git', ['ls-files', '-o', '--exclude-standard', '-z'], { cwd: path })).stdout;
+      const list = join(ARCHIVE_DIR, `.${basename(path)}.list`);
+      writeFileSync(list, files);
+      await run('tar', ['--null', '-T', list, '-czf', join(ARCHIVE_DIR, `${basename(path)}-${new Date().toISOString().replace(/[:.]/g, '-')}.tgz`)], { cwd: path });
+      rmSync(list, { force: true });
+    }
+    // Last look before --force: an agent that started meanwhile, or a change in git, keeps it.
+    if (!idle()) return false;
+    const after = (await run('git', ['status', '--porcelain'], { cwd: path })).stdout;
+    if (after.split('\n').some((l) => l && !l.startsWith('??'))) return false;
     // From the main checkout: a worktree is not removed from inside itself.
     const repo = path.replace(/[/\\]\.claude[/\\]worktrees[/\\].*$/, '');
-    await run('git', ['worktree', 'remove', path], { cwd: repo });
+    await run('git', ['worktree', 'remove', '--force', path], { cwd: repo });
     return true;
   } catch {
     return false;
