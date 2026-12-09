@@ -237,6 +237,13 @@
       "rigTask": "01a21909-4ae7-737b-a458-574a5e94462f",
       "rigCharged": true,
       "rigged": true
+    },
+    "growth": {
+      "imageTask": "01a25bc1-f3c4-766e-a2ee-a4f0538ff5de",
+      "imageCharged": true,
+      "rigTask": "01a25bc3-e244-773b-8bd5-21cf51fa82a3",
+      "rigCharged": true,
+      "rigged": true
     }
   },
   "clips": {
@@ -467,7 +474,7 @@
       "file": "library/characters/_clips/test_phones.glb"
     }
   },
-  "spent": 2961,
+  "spent": 2996,
   "props": {
     "office_chair": {
       "preview": "01a1effc-9838-725b-bb6c-e5fec573eb74",

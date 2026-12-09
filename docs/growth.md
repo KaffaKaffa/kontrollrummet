@@ -30,7 +30,7 @@ Målet är fler betalande kunder i de SaaS-appar som redan är i produktion, och
 Rollen fungerar redan nu: lägg till den i ett projekt och ge den ett kort som heter "Dagens tillväxt" för hand.
 
 Kvar att göra:
-- Porträtt (`library/avatars/growth.png`, ritas från `look`) och en 3D-karaktär i `library/characters/manifest.json`.
+- ~~Porträtt (`library/avatars/growth.png`) och en 3D-karaktär i `library/characters/manifest.json`.~~ Klart: porträttet (PR #63) och 3D-gubben `growth`.
 - `generate_image` gäller i dag bara `lead` och `designer`. Agenten frågar illustratören i stället. Det räcker tills vidare.
 
 ## Steg 2: affärsläget
