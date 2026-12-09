@@ -19,14 +19,15 @@ import { OWNER, withOwner } from './owner.ts';
 import { IMAGES_DIR, shownText } from './images.ts';
 import { infraEnv, infraSection } from './infra.ts';
 import { devAppsSection } from './devapps.ts';
-import { accountLabel, accountStatus, getAccount, hasSession, isFoundry } from './accounts.ts';
+import { accountLabel, accountStatus, getAccount, hasSession, isFoundry, sessionTouched } from './accounts.ts';
 import { ensureWorktree, withWorktreeLock } from './worktree.ts';
 import { CHROME, serversFor, teamSecrets, wantsChrome } from './mcp-servers.ts';
 import { ANY_PR_URL, prNumberOf, providerFor } from './git.ts';
+import { endLingering } from './linger.ts';
 
 /** Roles that plan and follow up. They hand work out; they never do it, so they cannot edit. */
 const PLANNERS = new Set(['lead', 'bug', 'architect']);
-const HANDS_OFF = ['Edit', 'Write', 'NotebookEdit', 'Task'];
+const HANDS_OFF = ['Edit', 'Write', 'NotebookEdit', 'Task', 'Agent'];
 
 const PLANNER_RULE = `## Du delar ut, du gör inte
 
@@ -38,6 +39,9 @@ Du gör aldrig själva jobbet, inte ens när det verkar litet eller snabbare. Va
  * to know where things stand, not every step that led there.
  */
 const FRESH_AT = 70_000;
+/** After an hour asleep the prompt cache is cold: then even a mid-sized conversation costs more to resume than to hand over. */
+const IDLE_MS = 60 * 60_000;
+const FRESH_IDLE_AT = 40_000;
 
 /** What a fresh session needs to pick a card up where the last one left off. */
 function handoff(subtask: Subtask, message: string, why = 'Den förra blev stor, så den är stängd'): string {
@@ -79,6 +83,8 @@ interface Run {
   error: string;
   /** Tool calls of this turn by id, to know what a denial was for. */
   calls: Map<string, { name: string; input: unknown }>;
+  /** Ended by us after its result because the process lingered: the turn itself finished. */
+  reaped: boolean;
 }
 
 const runs = new Map<number, Run>();
@@ -319,6 +325,7 @@ function handleLine(subtaskId: number, run: Run, line: string) {
         log(subtaskId, 'error', run.error);
       }
       run.child.stdin.end();
+      endLingering(run.child, () => (run.reaped = true));
       return;
     }
   }
@@ -549,9 +556,12 @@ async function launch(
   if (effort) args.push('--effort', effort);
   let first = message ?? subtask.brief;
   // After a pause the prompt cache is gone anyway, so resuming would pay for all of it again.
-  if (subtask.sessionId && (wake || fresh) && subtask.contextTokens > FRESH_AT) {
+  // Asleep since the session was last written to: a card's own updates (queued, a status) say nothing about the cache.
+  const touched = subtask.sessionId ? sessionTouched(team.account, subtask.sessionId) : null;
+  const idle = touched !== null && Date.now() - touched > IDLE_MS;
+  if (subtask.sessionId && (wake || fresh) && subtask.contextTokens > (idle ? FRESH_IDLE_AT : FRESH_AT)) {
     // A big conversation is not worth reading again for a wake-up.
-    log(subtask.id, 'system', `Ny session: den förra hade vuxit till ${Math.round(subtask.contextTokens / 1000)}k.`);
+    log(subtask.id, 'system', `Ny session: den förra hade vuxit till ${Math.round(subtask.contextTokens / 1000)}k${idle ? ' och legat orörd över en timme' : ''}.`);
     first = handoff(subtask, first);
     subtask = patch(subtask.id, { sessionId: null, contextTokens: 0 });
   }
@@ -590,6 +600,7 @@ async function launch(
     message: first,
     error: '',
     calls: new Map(),
+    reaped: false,
   };
   runs.set(subtask.id, run);
   // A new turn answers whatever was asked: an old question (a login) must not linger.
@@ -603,6 +614,7 @@ async function launch(
   });
   child.on('error', (err) => log(id, 'error', `Kunde inte starta claude: ${err.message}`));
   child.on('close', (code) => {
+    if (run.reaped) code = run.error ? 1 : 0;
     if (code !== 0 && stderr.trim() && !run.stopped) log(id, 'error', stderr.trim());
     finish(id, run, code, stderr);
   });

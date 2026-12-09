@@ -1,7 +1,7 @@
 import { ConsultantDesk, ConsultantFaces, ConsultantPanel } from './consultants.tsx';
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DevAppButtons } from './devapps.tsx';
-import { awaitsReview, calledOr, nameOf, reviewText, post, put, useBoard, type Account, type Board, type Notice, type OwnPr, type Plan, type PlanStatus, type Role, type Subtask, type Team, type Usage } from './api.ts';
+import { awaitsReview, calledOr, withLead, nameOf, reviewText, post, put, useBoard, type Account, type Board, type Notice, type OwnPr, type Plan, type PlanStatus, type Role, type Subtask, type Team, type Usage } from './api.ts';
 import { Markdown } from './markdown.tsx';
 import { Linked, linkify } from './links.tsx';
 import { lineSettled } from '../../server/notice-refs.ts';
@@ -405,7 +405,7 @@ function Inbox({ board }: { board: TeamBoard }) {
   const cards = new Map(board.subtasks.map((s) => [s.id, s]));
   const approvals = board.approvals.filter((a) => a.team === board.team.id);
   const notices = board.notices.filter((n) => n.team === board.team.id && !n.closedAt).slice(0, 12);
-  const waiting = board.subtasks.filter((s) => s.status === 'needs-you');
+  const waiting = board.subtasks.filter((s) => s.status === 'needs-you' && !withLead(s));
   const prs = openPrs(board);
   // A PR waiting for someone else's approval is not the owner's to merge yet.
   const merges = prs.filter((s) => !awaitsReview(s));
@@ -1187,7 +1187,7 @@ export function App() {
     [board, team],
   );
   const attention = (id?: string) =>
-    board.subtasks.filter((s) => (!id || s.team === id) && s.status === 'needs-you').length +
+    board.subtasks.filter((s) => (!id || s.team === id) && s.status === 'needs-you' && !withLead(s)).length +
     board.approvals.filter((a) => !id || a.team === id).length +
     // Each open PR once, however many cards share it; one waiting for someone else's approval is not yet.
     new Set(board.subtasks.filter((s) => (!id || s.team === id) && s.status === 'pr-open' && !awaitsReview(s) && s.prNumber != null).map((s) => `${s.team}#${s.prNumber}`)).size +

@@ -76,6 +76,8 @@ export interface Ask {
   login?: Login;
   /** The message the agent never got because it stopped first: sent again with "Fortsätt". */
   retry?: string;
+  /** The lead card the question went to first; it answers or hands it on to the owner (escalate_card). */
+  lead?: number;
 }
 
 /**
@@ -313,6 +315,7 @@ export function listSubtasks(): Subtask[] {
 
 const COLUMNS = {
   status: 'status',
+  brief: 'brief',
   branch: 'branch',
   worktree: 'worktree',
   sessionId: 'session_id',

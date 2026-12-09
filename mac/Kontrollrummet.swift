@@ -367,13 +367,21 @@ final class Supervised {
     }
 }
 
-func supervise(_ file: String) -> Never {
+func readServices(_ file: String) -> [Service]? {
     guard let data = FileManager.default.contents(atPath: file),
-          let services = try? JSONDecoder().decode([Service].self, from: data), !services.isEmpty else {
+          let services = try? JSONDecoder().decode([Service].self, from: data), !services.isEmpty else { return nil }
+    return services
+}
+
+func supervise(_ file: String) -> Never {
+    guard let services = readServices(file) else {
         FileHandle.standardError.write("Kontrollrummet --supervise: kan inte läsa \(file)\n".data(using: .utf8)!)
         exit(78)
     }
-    let all = services.map(Supervised.init)
+    var all = services.map(Supervised.init)
+    // The server asks for a reload (SIGUSR2) only when this file names us: an older app would stop on it.
+    let pidFile = (file as NSString).deletingLastPathComponent + "/supervisor.pid"
+    try? "\(getpid())\n".write(toFile: pidFile, atomically: true, encoding: .utf8)
     var sources: [DispatchSourceSignal] = []
     var polls: [DispatchSourceTimer] = []
     func on(_ sig: Int32, _ handler: @escaping () -> Void) {
@@ -405,6 +413,26 @@ func supervise(_ file: String) -> Never {
             s.soon = true
             s.stop()
         }
+    }
+    // An account was added or removed: start the desks now in the list, stop those no longer in it.
+    // The rest, the server above all, runs on untouched.
+    on(SIGUSR2) {
+        guard let next = readServices(file) else { return }
+        var kept: [Supervised] = []
+        for s in all {
+            if next.contains(where: { $0.name == s.service.name && $0.command == s.service.command }) {
+                kept.append(s)
+            } else {
+                s.stopping = true
+                s.stop()
+            }
+        }
+        for service in next where !kept.contains(where: { $0.service.name == service.name }) {
+            let s = Supervised(service)
+            kept.append(s)
+            s.start()
+        }
+        all = kept
     }
     all.forEach { $0.start() }
     withExtendedLifetime((sources, polls)) { dispatchMain() }

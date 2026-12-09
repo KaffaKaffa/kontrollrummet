@@ -32,6 +32,7 @@ import { shownText } from './images.ts';
 import { slug } from './worktree.ts';
 import { setExcluded } from './project.ts';
 import { OWNER, OWNERS } from './owner.ts';
+import { endLingering } from './linger.ts';
 
 const git = promisify(execFile);
 
@@ -66,6 +67,8 @@ interface Run {
   costBefore: number;
   context: number;
   lastError: string;
+  /** Ended by us after its result because the process lingered: the turn itself finished. */
+  reaped: boolean;
 }
 
 const runs = new Map<number, Run>();
@@ -228,6 +231,7 @@ function launch(id: number, message: string) {
     costBefore: conversation.costUsd,
     context: conversation.contextTokens,
     lastError: '',
+    reaped: false,
   };
   runs.set(id, run);
   conversation = patch(id, { status: 'running' });
@@ -239,6 +243,7 @@ function launch(id: number, message: string) {
   });
   child.on('error', (err) => log(id, 'error', `Kunde inte starta claude: ${err.message}`));
   child.on('close', (code) => {
+    if (run.reaped) code = run.lastError ? 1 : 0;
     if (code !== 0 && stderr.trim() && !run.stopped) log(id, 'error', stderr.trim());
     finish(id, run, code);
   });
@@ -292,6 +297,7 @@ function handleLine(id: number, run: Run, line: string) {
         log(id, 'error', run.lastError);
       }
       run.child.stdin.end();
+      endLingering(run.child, () => (run.reaped = true));
       return;
   }
 }

@@ -52,7 +52,8 @@ import { addRule, isTooBroad, listRules, removeRule } from './permissions.ts';
 import { decideApproval, handleMcp, listApprovals, lockHolders, lockQueues } from './mcp.ts';
 import { IMAGE_MODEL, IMAGES_DIR, imagesAvailable, saveCardUpload } from './images.ts';
 import { getUsage, pausedUntilIso } from './usage.ts';
-import { accountsView, addFoundryAccount, defaultAccountId, getAccount, identityTerminal, isFoundry, removeFoundryAccount, updateFoundryAccount } from './accounts.ts';
+import { accountsView, addClaudeAccount, addFoundryAccount, defaultAccountId, getAccount, identityTerminal, isFoundry, removeClaudeAccount, removeFoundryAccount, renameAccount, setDefaultAccount, unlistedProfiles, updateFoundryAccount } from './accounts.ts';
+import { syncDesks } from './desks.ts';
 import { foundryLogin, testFoundry } from './foundry.ts';
 import { openTerminal } from './terminal.ts';
 import { availableServers, sourceLabel } from './mcp-servers.ts';
@@ -211,6 +212,7 @@ function state() {
     subtasks: listSubtasks(),
     limits: { running: runningCount() },
     accounts: accountsView(),
+    profiles: unlistedProfiles(),
     approvals: listApprovals(),
     consultations: listConsultations(),
     notices: listNotices(),
@@ -348,41 +350,59 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
       throw new HttpError(409, (err as Error).message);
     }
   }
-  // Foundry accounts: added, edited, removed here. Claude accounts are found from ~/.claude*.
+  // Accounts: a Claude profile (~/.claude*) or a Foundry resource, added, edited and removed here.
   if (req.method === 'POST' && path === '/api/accounts') {
     try {
-      const account = addFoundryAccount(await readJson(req));
+      const body = await readJson(req);
+      const account = body.kind === 'claude' ? addClaudeAccount(body) : addFoundryAccount(body);
+      const desks = isFoundry(account) ? 'none' : syncDesks();
       bus.emit({ type: 'teams' });
-      return json(res, 201, { id: account.id });
+      return json(res, 201, { id: account.id, desks });
     } catch (err) {
       throw new HttpError(400, (err as Error).message);
     }
   }
+  const makeDefault = /^\/api\/accounts\/([\w.-]+)\/default$/.exec(path);
+  if (req.method === 'POST' && makeDefault) {
+    try {
+      setDefaultAccount(makeDefault[1]);
+    } catch (err) {
+      throw new HttpError(404, (err as Error).message);
+    }
+    bus.emit({ type: 'teams' });
+    return json(res, 200, {});
+  }
   const acct = /^\/api\/accounts\/([\w.-]+)(?:\/(test|key))?$/.exec(path);
-  if (acct) {
-    const [, id, action] = acct;
+  if (acct && (req.method === 'PUT' || req.method === 'DELETE') && !acct[2]) {
+    const id = acct[1];
     const account = getAccount(id);
-    if (account.id !== id || !isFoundry(account)) throw new HttpError(404, 'Foundry-kontot finns inte');
-    if (req.method === 'PUT' && !action) {
+    if (account.id !== id) throw new HttpError(404, 'kontot finns inte');
+    if (req.method === 'PUT') {
       try {
-        updateFoundryAccount(id, await readJson(req));
+        const body = await readJson(req);
+        if (isFoundry(account)) updateFoundryAccount(id, body);
+        else renameAccount(id, body.name);
       } catch (err) {
         throw new HttpError(400, (err as Error).message);
       }
       bus.emit({ type: 'teams' });
       return json(res, 200, {});
     }
-    if (req.method === 'DELETE' && !action) {
-      const using = [...loadTeams().filter((t) => t.account === id).map((t) => `projektet ${t.name}`), ...listConversations().filter((c) => c.account === id).map((c) => `Gudfadern-samtalet ${c.title}`)];
-      if (using.length) throw new HttpError(409, `Kontot används av ${using.join(', ')}. Byt konto där först.`);
-      try {
-        const dir = removeFoundryAccount(id);
-        bus.emit({ type: 'teams' });
-        return json(res, 200, { profileDir: dir });
-      } catch (err) {
-        throw new HttpError(409, (err as Error).message);
-      }
+    const using = [...loadTeams().filter((t) => t.account === id).map((t) => `projektet ${t.name}`), ...listConversations().filter((c) => c.account === id).map((c) => `Gudfadern-samtalet ${c.title}`)];
+    if (using.length) throw new HttpError(409, `Kontot används av ${using.join(', ')}. Byt konto där först.`);
+    try {
+      const dir = isFoundry(account) ? removeFoundryAccount(id) : removeClaudeAccount(id);
+      const desks = isFoundry(account) ? 'none' : syncDesks();
+      bus.emit({ type: 'teams' });
+      return json(res, 200, { profileDir: dir, desks });
+    } catch (err) {
+      throw new HttpError(409, (err as Error).message);
     }
+  }
+  if (acct && acct[2]) {
+    const [, id, action] = acct;
+    const account = getAccount(id);
+    if (account.id !== id || !isFoundry(account)) throw new HttpError(404, 'Foundry-kontot finns inte');
     if (req.method === 'POST' && action === 'key') {
       if (account.foundry!.auth !== 'key') throw new HttpError(400, 'Kontot använder Entra ID, inte nyckel');
       foundryLogin(id);

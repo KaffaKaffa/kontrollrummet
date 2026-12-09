@@ -67,6 +67,12 @@ export interface Account {
   maxAgents: number | null;
 }
 
+export interface UnlistedProfile {
+  folder: string;
+  email: string | null;
+  organization: string | null;
+}
+
 export interface McpServerInfo {
   id: string;
   label: string;
@@ -192,7 +198,7 @@ export interface Subtask {
   prUrl: string | null;
   summary: string | null;
   /** On needs-you: the question, one-click choices, and what the agent needs to test on its own. */
-  ask: { question: string; options?: string[]; unblock?: string; login?: { what: string; fix?: string; url?: string }; retry?: string } | null;
+  ask: { question: string; options?: string[]; unblock?: string; login?: { what: string; fix?: string; url?: string }; retry?: string; lead?: number } | null;
   /** Where its open PR stands with the reviewers (server/watch.ts). */
   review: { state: 'waiting' | 'changes' | 'approved' | 'none'; who: string[] } | null;
   costUsd: number;
@@ -360,6 +366,8 @@ interface ServerState {
   subtasks: Subtask[];
   limits: { running: number };
   accounts: Account[];
+  /** ~/.claude* folders on this computer that are not an account yet. */
+  profiles?: UnlistedProfile[];
   approvals: Approval[];
   /** The latest questions to consultants, live while they are answered. */
   consultations: Consultation[];
@@ -829,3 +837,8 @@ export type CheckFor =
         tools: string[];
       };
     };
+
+/** A card whose question went to the task's lead first: not the owner's until the lead hands it on. */
+export function withLead(s: Subtask): boolean {
+  return s.status === 'needs-you' && s.ask?.lead != null;
+}

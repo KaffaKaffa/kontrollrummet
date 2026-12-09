@@ -692,7 +692,7 @@ export function saveTeamPrompt(teamId: string, text: string) {
  * are. Put in every new card's prompt, so a card does not start from nothing.
  * teams/<id>/notes/<role>.md; agents add to it with save_note.
  */
-const NOTES_MAX = 6000;
+const NOTES_MAX = 4000;
 
 export function notesPath(teamId: string, roleId: string) {
   return join(TEAMS_DIR, teamId, 'notes', `${roleId}.md`);

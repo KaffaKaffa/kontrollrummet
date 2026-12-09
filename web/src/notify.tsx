@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { nameOf, type Board, type Subtask } from './api.ts';
+import { nameOf, withLead, type Board, type Subtask } from './api.ts';
 
 /**
  * System notifications when something needs the owner or is done: a card that
@@ -74,7 +74,9 @@ const firstLine = (s: string | null | undefined, max = 180) => {
 };
 
 /** What a card's change means for the owner, or nothing. */
-function cardNote(board: Board, s: Subtask, before: Subtask['status']): Note | null {
+function cardNote(board: Board, s: Subtask, before: Subtask['status'] | 'routed'): Note | null {
+  // A question still with the lead is not the owner's yet; it is when the lead hands it on.
+  if (withLead(s)) return null;
   if (s.status === before) return null;
   const team = board.teams.find((t) => t.id === s.team);
   const role = team?.roles.find((r) => r.id === s.agent);
@@ -90,11 +92,11 @@ function cardNote(board: Board, s: Subtask, before: Subtask['status']): Note | n
 
 /** Watches the board and notifies on what changed since the last look. The first look only remembers. */
 export function useSystemNotifications(board: Board) {
-  const seen = useRef<{ cards: Map<number, Subtask['status']>; approvals: Set<string>; notices: Set<number>; convs: Map<number, string> } | null>(null);
+  const seen = useRef<{ cards: Map<number, Subtask['status'] | 'routed'>; approvals: Set<string>; notices: Set<number>; convs: Map<number, string> } | null>(null);
   useEffect(() => {
     if (!board.teams.length) return;
     const now = {
-      cards: new Map(board.subtasks.map((s) => [s.id, s.status])),
+      cards: new Map(board.subtasks.map((s) => [s.id, withLead(s) ? ('routed' as const) : s.status])),
       approvals: new Set(board.approvals.map((a) => a.id)),
       notices: new Set(board.notices.map((n) => n.id)),
       convs: new Map(board.conversations.map((c) => [c.id, c.status])),

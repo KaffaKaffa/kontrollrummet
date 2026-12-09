@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { put, type Account, type Board, type Team } from './api.ts';
 import { Section, useAction } from './project.tsx';
 import { FoundryForm, FoundryRow, KindBadge } from './foundry.tsx';
+import { AddClaude, ClaudeRow } from './claudeAccounts.tsx';
 
 const WARNING = 'Utan tak kan prenumerationens egna gränser nås, och då pausar agenterna tills kvoten har återställts.';
 const FOUNDRY_WARNING = 'Utan tak kan kostnaden bli hög och resursens tokengräns (TPM) nås.';
@@ -67,20 +68,23 @@ export function AppSettings({ board }: { board: Board }) {
   // 'new', or the id of the Foundry account being edited.
   const [form, setForm] = useState<string | null>(null);
   const editing = board.accounts.find((a) => a.id === form);
+  const [note, setNote] = useState<string | null>(null);
   return (
     <div className="settings">
       <Section
         title="Konton"
-        note="Högst så många agenter arbetar samtidigt på kontot, för alla projekt som använder det. Gudfaderns samtal räknas med. Ändringen gäller direkt, och kön sätter igång när taket höjs. Ett projekt kan ha ett eget tak under sina inställningar, och båda gäller. Ett konto är en Claude-prenumeration eller en Microsoft Foundry-resurs."
+        note="Högst så många agenter arbetar samtidigt på kontot, för alla projekt som använder det. Gudfaderns samtal räknas med. Ändringen gäller direkt, och kön sätter igång när taket höjs. Ett projekt kan ha ett eget tak under sina inställningar, och båda gäller. Ett konto är en Claude-profil (en egen inloggning i en egen ~/.claude-mapp) eller en Microsoft Foundry-resurs. Gudfadern får ett eget skrivbord i Claude-appen per Claude-konto."
       >
         <ul className="settings-list">
           {board.accounts.map((a) => (
             <div key={a.id}>
               <AccountCap account={a} teams={board.teams} />
-              {a.kind === 'foundry' && <FoundryRow account={a} onEdit={() => setForm(a.id)} />}
+              {a.kind === 'foundry' ? <FoundryRow account={a} onEdit={() => setForm(a.id)} /> : <ClaudeRow account={a} onNote={setNote} />}
             </div>
           ))}
         </ul>
+        {note && <p className="settings-muted">{note}</p>}
+        <AddClaude profiles={board.profiles ?? []} onNote={setNote} />
         {form === null ? (
           <button type="button" className="btn btn-quiet" onClick={() => setForm('new')}>
             + Lägg till Foundry-konto
