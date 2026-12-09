@@ -167,6 +167,20 @@ export function hasSession(accountId: string | null | undefined, sessionId: stri
   }
 }
 
+/** When the session was last written to, in ms; null when it is not found under the account. */
+export function sessionTouched(accountId: string | null | undefined, sessionId: string): number | null {
+  const projects = join(expandHome(getAccount(accountId).claudeConfigDir), 'projects');
+  try {
+    for (const dir of readdirSync(projects)) {
+      const file = join(projects, dir, `${sessionId}.jsonl`);
+      if (existsSync(file)) return statSync(file).mtimeMs;
+    }
+  } catch {
+    // no projects folder: not found
+  }
+  return null;
+}
+
 /** Who the profile is logged in as, from its own config. Runs no model. */
 export function accountStatus(a: Account): AccountStatus {
   if (isFoundry(a)) {

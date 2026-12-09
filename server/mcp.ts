@@ -448,6 +448,9 @@ function loginOf(raw: unknown): Login | null {
   return { what, ...(fix ? { fix } : {}), ...(url ? { url } : {}) };
 }
 
+/** Roles that run things themselves; the lead and the architect only plan and hand out, and do not get these tools. */
+const HANDS_ON: RoleKind[] = ['app', 'tester', 'designer', 'bug'];
+
 const TOOLS: Tool[] = [
   {
     name: 'report',
@@ -796,7 +799,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'acquire_resource',
-    kinds: 'all',
+    kinds: HANDS_ON,
     description: `Lås en delad resurs innan du använder den, så att två agenter inte krockar: ${RESOURCES.join(', ')}, projektets virtuella maskiner och de resurser som står under Delade resurser i din prompt. Ange what: branchen eller PR:en du kör, så kan två kort på samma sak dela. Är den upptagen ställs du i kö: förbered allt utom att starta, rapportera watching, och du väcks när den är din (portarna frigörs åt dig). Släpps när din tur slutar.`,
     inputSchema: {
       type: 'object',
@@ -838,7 +841,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'use_app',
-    kinds: 'all',
+    kinds: HANDS_ON,
     description:
       'Använd en av projektets appar lokalt (se Projektets appar i din prompt) i stället för att starta en egen. Startas från din worktree om ingen använder den, delas med kort på samma PR (what), annars står du i kö och väcks när den är din. Väntar tills appen svarar och ger adressen, inloggningen och var loggen är. restart: true startar om den från din worktree (bara när ingen annan använder den).',
     inputSchema: {
@@ -854,14 +857,14 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'done_with_app',
-    kinds: 'all',
+    kinds: HANDS_ON,
     description: `Säg att du är klar med en app du använt med use_app. Stoppa den inte själv: nästa i kön får den, annars väljer ${OWNER} om den ska stängas eller få fortsätta.`,
     inputSchema: { type: 'object', properties: { app: { type: 'string' } }, required: ['app'] },
     run: (a, ctx) => doneWithApp(ctx.team, String(a.app), ctx.subtask),
   },
   {
     name: 'free_port',
-    kinds: 'all',
+    kinds: HANDS_ON,
     description:
       'Frigör en port som ett tidigare kort lämnat en process på (en dev-server, en backend). Stoppa aldrig andras processer själv med kill: det nekas, och det här verktyget gör det rätt. Stoppar allt som kör kvar i det gamla kortets worktree. Processer som inte hör till något kort, eller ett kort som arbetar just nu, rörs inte; då får du veta vad som håller porten.',
     inputSchema: { type: 'object', properties: { port: { type: 'number' } }, required: ['port'] },
@@ -873,7 +876,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'release_resource',
-    kinds: 'all',
+    kinds: HANDS_ON,
     description: 'Släpp en resurs du låst.',
     inputSchema: { type: 'object', properties: { resource: { type: 'string' } }, required: ['resource'] },
     run: async (a, ctx) => {
@@ -1025,7 +1028,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: 'suggest_infra',
-    kinds: 'all',
+    kinds: HANDS_ON,
     description:
       `Föreslå en post under projektets Infrastruktur när du saknar uppgifter om var något körs eller loggar (ett molnprojekt, ett konto, en resurs, Sentry, App Insights, en databas), eller när en post är fel. ${OWNER} godkänner, och sedan får alla agenter den i sin prompt. Ange bara det du har en källa för, och var du hittade det i source. Ändrar du en befintlig post: samma id.`,
     inputSchema: {
