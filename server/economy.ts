@@ -301,14 +301,19 @@ async function toRows(source: string, kindDefault: 'cost' | 'revenue', entries: 
       note: str(e.note, 500) || null,
     };
   });
+  // The day a row's rate is read on: a month's row the 15th, never later than today. The same day is fetched and used.
+  const today = new Date().toISOString().slice(0, 10);
+  const rateDay = (date: string) => {
+    const day = date.length === 7 ? `${date}-15` : date;
+    return day > today ? today : day;
+  };
   for (const cur of new Set(clean.map((e) => e.currency).filter((c) => c !== 'SEK'))) {
-    const days = clean.filter((e) => e.currency === cur).map((e) => (e.date.length === 7 ? `${e.date}-01` : e.date)).sort();
-    const today = new Date().toISOString().slice(0, 10);
-    await loadRates(cur, days[0], days[days.length - 1] > today ? today : days[days.length - 1]);
+    const days = clean.filter((e) => e.currency === cur).map((e) => rateDay(e.date)).sort();
+    await loadRates(cur, days[0], days[days.length - 1]);
   }
   return clean.map((e) => ({
     ...e,
-    amountSek: e.currency === 'SEK' ? e.amount : Math.round(e.amount * rateOn(e.currency, e.date.length === 7 ? `${e.date}-15` : e.date) * 100) / 100,
+    amountSek: e.currency === 'SEK' ? e.amount : Math.round(e.amount * rateOn(e.currency, rateDay(e.date)) * 100) / 100,
   }));
 }
 
@@ -356,7 +361,21 @@ const sourceState = (teamId: string, id: string): SourceState | null => {
  * its state. A failure on a scheduled run (or the owner's Hämta nu) becomes a
  * card for the economist; not when the economist runs it while working on it.
  */
-export async function runSource(team: Team, source: Source, opts: { byEconomist?: boolean } = {}): Promise<SourceState> {
+const runs = new Map<string, Promise<SourceState>>();
+
+export function runSource(team: Team, source: Source, opts: { byEconomist?: boolean } = {}): Promise<SourceState> {
+  // One run per source at a time: the schedule, Hämta nu and the economist queue behind each other,
+  // so an older run can never book its amounts or its state over a newer one.
+  const key = `${team.id}/${source.id}`;
+  const next = (runs.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => runSourceNow(team, source, opts));
+  runs.set(key, next);
+  void next.finally(() => {
+    if (runs.get(key) === next) runs.delete(key);
+  });
+  return next;
+}
+
+async function runSourceNow(team: Team, source: Source, opts: { byEconomist?: boolean }): Promise<SourceState> {
   let state: SourceState;
   let output = '';
   try {
@@ -588,7 +607,7 @@ function handToEconomist(team: Team, tag: string, brief: string) {
 function checkBudgets(teamId: string) {
   const view = economyView(teamId);
   for (const b of view.budgets) {
-    if (b.monthly <= 0 || b.forecast <= b.monthly) continue;
+    if (b.monthly < 0 || b.forecast <= b.monthly) continue;
     const key = `${b.id}:${view.current.month}`;
     if (getMark(`economy-budget:${teamId}`, key) !== undefined) continue;
     setMark(`economy-budget:${teamId}`, key);

@@ -139,8 +139,10 @@ function Chart({ spec }: { spec: Spec }) {
   const many = series.length > 1;
 
   const val = (s: number, i: number) => series[s].values[i] ?? 0;
-  const totals = labels.map((_, i) => series.reduce((t, _s, j) => t + Math.max(0, val(j, i)), 0));
-  const all = kind === 'stacked' ? totals : series.flatMap((s) => s.values.filter((v): v is number => v !== null));
+  const totals = labels.map((_, i) => series.reduce((t, _s, j) => t + val(j, i), 0));
+  // Stacked: positives pile up from zero and negatives down from it, so the scale needs both reaches.
+  const reach = (sign: 1 | -1) => labels.map((_, i) => sign * series.reduce((t, _s, j) => t + Math.max(0, sign * val(j, i)), 0));
+  const all = kind === 'stacked' ? [...reach(1), ...reach(-1)] : series.flatMap((s) => s.values.filter((v): v is number => v !== null));
   const hi = nice(Math.max(0, ...all, ...targets.map((t) => t.value)));
   const lo = -nice(-Math.min(0, ...all, ...targets.map((t) => t.value)));
   const span = hi - lo || 1;
@@ -289,6 +291,18 @@ function Chart({ spec }: { spec: Spec }) {
               base = yTop;
               return <path key={j} d={d} fill={color(j)} />;
             });
+            let below = y(0);
+            const neg = series.map((_, j) => j).filter((j) => val(j, i) < 0);
+            barsEl = [
+              ...(barsEl as ReactNode[]),
+              ...neg.map((j, n) => {
+                const h = y(val(j, i)) - y(0);
+                const gap = n > 0 ? 2 : 0;
+                const d = `M${cx - w / 2},${below + gap}V${below + h}H${cx + w / 2}V${below + gap}Z`;
+                below += h;
+                return <path key={`n${j}`} d={d} fill={color(j)} />;
+              }),
+            ];
           } else if (kind === 'bar') {
             const w = Math.max(3, Math.min(many ? 22 : 36, (col * 0.7 - (series.length - 1) * 2) / series.length));
             const groupW = series.length * (w + 2) - 2;

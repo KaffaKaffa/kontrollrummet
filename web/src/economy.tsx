@@ -351,11 +351,17 @@ function Bars({ months, series, values, stacked, title, note }: { months: string
   const pad = { top: 12, right: 8, bottom: 24, left: 56 };
   const plotW = width - pad.left - pad.right;
   const plotH = height - pad.top - pad.bottom;
-  const max = niceMax(Math.max(...values.map((v) => (stacked ? series.reduce((s, x) => s + Math.max(0, v[x.key] ?? 0), 0) : Math.max(0, ...series.map((x) => v[x.key] ?? 0))))));
-  const y = (v: number) => (v / max) * plotH;
+  // Credits make negative values: they go below a zero line, so the bars show what the table sums.
+  const reach = (v: Record<string, number>, sign: 1 | -1) =>
+    stacked ? series.reduce((s, x) => s + Math.max(0, sign * (v[x.key] ?? 0)), 0) : Math.max(0, ...series.map((x) => sign * (v[x.key] ?? 0)));
+  const max = niceMax(Math.max(...values.map((v) => reach(v, 1))));
+  const negRaw = Math.max(...values.map((v) => reach(v, -1)));
+  const min = negRaw > 0 ? niceMax(negRaw) : 0;
+  const y = (v: number) => (v / (max + min)) * plotH;
+  const zero = pad.top + y(max);
   const col = plotW / months.length;
   const barW = Math.min(stacked ? 28 : 14, (col - 8) / (stacked ? 1 : series.length) - (stacked ? 0 : 2));
-  const ticks = [0, 0.25, 0.5, 0.75, 1].map((t) => t * max);
+  const ticks = [...(min > 0 ? [-min, -min / 2] : []), ...[0, 0.25, 0.5, 0.75, 1].map((t) => t * max)];
 
   return (
     <section className="eco-card">
@@ -408,8 +414,8 @@ function Bars({ months, series, values, stacked, title, note }: { months: string
           <svg width={width} height={height} role="img" aria-label={title}>
             {ticks.map((t) => (
               <g key={t}>
-                <line className="eco-grid" x1={pad.left} x2={width - pad.right} y1={pad.top + plotH - y(t)} y2={pad.top + plotH - y(t)} />
-                <text className="eco-axis" x={pad.left - 6} y={pad.top + plotH - y(t)} dy="0.32em" textAnchor="end">
+                <line className="eco-grid" x1={pad.left} x2={width - pad.right} y1={zero - y(t)} y2={zero - y(t)} />
+                <text className="eco-axis" x={pad.left - 6} y={zero - y(t)} dy="0.32em" textAnchor="end">
                   {short(t)}
                 </text>
               </g>
@@ -417,25 +423,39 @@ function Bars({ months, series, values, stacked, title, note }: { months: string
             {months.map((m, i) => {
               const cx = pad.left + col * i + col / 2;
               const v = values[i];
-              let base = pad.top + plotH;
+              let base = zero;
+              let below = zero;
               const shown = series.filter((s) => (v[s.key] ?? 0) > 0);
               return (
                 <g key={m} opacity={hover === null || hover === i ? 1 : 0.45}>
                   {stacked
-                    ? shown.map((s, j) => {
-                        const h = y(v[s.key]);
-                        const top = j === shown.length - 1;
-                        // A 2px surface gap between segments.
-                        const gap = j > 0 ? 2 : 0;
-                        const yTop = base - h;
-                        const d = top ? topRounded(cx - barW / 2, yTop, barW, Math.max(0, h - gap)) : `M${cx - barW / 2},${base - gap}V${yTop}H${cx + barW / 2}V${base - gap}Z`;
-                        base = yTop;
-                        return <path key={s.key} d={d} fill={s.color} />;
-                      })
+                    ? [
+                        ...shown.map((s, j) => {
+                          const h = y(v[s.key]);
+                          const top = j === shown.length - 1;
+                          // A 2px surface gap between segments.
+                          const gap = j > 0 ? 2 : 0;
+                          const yTop = base - h;
+                          const d = top ? topRounded(cx - barW / 2, yTop, barW, Math.max(0, h - gap)) : `M${cx - barW / 2},${base - gap}V${yTop}H${cx + barW / 2}V${base - gap}Z`;
+                          base = yTop;
+                          return <path key={s.key} d={d} fill={s.color} />;
+                        }),
+                        ...series
+                          .filter((s) => (v[s.key] ?? 0) < 0)
+                          .map((s, j) => {
+                            const h = y(-v[s.key]);
+                            const gap = j > 0 ? 2 : 0;
+                            const d = `M${cx - barW / 2},${below + gap}V${below + h}H${cx + barW / 2}V${below + gap}Z`;
+                            below += h;
+                            return <path key={`${s.key}-neg`} d={d} fill={s.color} />;
+                          }),
+                      ]
                     : series.map((s, j) => {
-                        const h = y(Math.max(0, v[s.key] ?? 0));
+                        const val = v[s.key] ?? 0;
+                        const h = y(Math.abs(val));
                         const x = cx - (series.length * (barW + 2) - 2) / 2 + j * (barW + 2);
-                        return h > 0 ? <path key={s.key} d={topRounded(x, pad.top + plotH - h, barW, h)} fill={s.color} /> : null;
+                        if (h <= 0) return null;
+                        return val > 0 ? <path key={s.key} d={topRounded(x, zero - h, barW, h)} fill={s.color} /> : <rect key={s.key} x={x} y={zero} width={barW} height={h} fill={s.color} />;
                       })}
                   <text className="eco-axis" x={cx} y={height - 6} textAnchor="middle">
                     {monthName(m)}
@@ -520,8 +540,8 @@ function Budgets({ budgets }: { budgets: Budget[] }) {
       <h3>Budget denna månad</h3>
       <div className="eco-budgets">
         {budgets.map((b) => {
-          const share = b.monthly > 0 ? b.forecast / b.monthly : 0;
-          const status = share > 1 ? 'over' : share >= 0.9 ? 'warn' : 'ok';
+          // A 0 kr budget: anything forecast at all is over it.
+          const status = b.forecast > b.monthly ? 'over' : b.monthly > 0 && b.forecast >= b.monthly * 0.9 ? 'warn' : 'ok';
           const scale = Math.max(b.monthly, b.forecast, 1);
           return (
             <div key={b.id} className="eco-budget">

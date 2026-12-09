@@ -738,9 +738,10 @@ export function latestMetrics(team: string): (MetricRow & { previous: number | n
   for (const r of rows) by.set(r.name, [...(by.get(r.name) ?? []), r]);
   return [...by.values()].map((list) => {
     const last = list[list.length - 1];
-    const monthAgo = new Date(`${last.date.length === 7 ? `${last.date}-01` : last.date}T00:00:00`);
-    monthAgo.setMonth(monthAgo.getMonth() - 1);
-    const cut = monthAgo.toISOString().slice(0, 10);
+    // In UTC, as the dates are compared as text, and the day kept within the month before (31 March is 28 February).
+    const [y, m, d] = (last.date.length === 7 ? `${last.date}-01` : last.date).split('-').map(Number);
+    const lastDay = new Date(Date.UTC(y, m - 1, 0)).getUTCDate();
+    const cut = new Date(Date.UTC(y, m - 2, Math.min(d, lastDay))).toISOString().slice(0, 10);
     const prev = [...list].reverse().find((r) => (r.date.length === 7 ? `${r.date}-01` : r.date) <= cut);
     return { ...last, previous: prev?.value ?? null };
   });

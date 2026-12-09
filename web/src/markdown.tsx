@@ -195,7 +195,9 @@ function blocksOf(source: string, opt: Options): ReactNode[] {
       i++;
       while (i < lines.length && !lines[i].startsWith('```')) code.push(lines[i++]);
       i++;
-      const render = opt.fences?.[fence[1].toLowerCase()];
+      const lang = fence[1].toLowerCase();
+      // Own keys only: a fence named constructor or toString is plain code, not a lookup on the prototype.
+      const render = opt.fences && Object.hasOwn(opt.fences, lang) ? opt.fences[lang] : undefined;
       blocks.push(render ? render(code.join('\n'), blocks.length) : <pre key={blocks.length}>{code.join('\n')}</pre>);
       continue;
     }

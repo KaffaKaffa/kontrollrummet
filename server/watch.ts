@@ -268,7 +268,10 @@ async function tidyWorktrees() {
     // Another card working in the same folder (a tester on the author's worktree): leave it.
     if (busy.has(s.worktree) || keptWorktrees.has(s.worktree) || !existsSync(s.worktree)) continue;
     if (now - Date.parse(s.updatedAt) < TIDY_AFTER_MS) continue;
-    if (await removeWorktree(s.worktree)) {
+    const path = s.worktree;
+    // Asked again under the worktree's lock: a card woken since, or a tester started in the same folder, keeps it.
+    const idle = () => !listSubtasks().some((o) => o.worktree === path && (isRunning(o.id) || (o.status !== 'done' && o.status !== 'failed')));
+    if (await removeWorktree(path, idle)) {
       bus.emit({ type: 'event', event: addEvent(s.id, 'system', `Worktreen är borttagen för att spara plats. Branchen ${s.branch ?? ''} finns kvar och worktreen görs om om kortet väcks.`) });
     } else keptWorktrees.add(s.worktree); // changed in git: not tried again until the server restarts
   }

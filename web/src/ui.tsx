@@ -483,8 +483,11 @@ function QuestionsCard({ approval, role, team }: { approval: Approval & { questi
   const [other, setOther] = useState<string[]>(() => qs.map(() => ''));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const pick = (i: number, label: string, multi: boolean) =>
+  const pick = (i: number, label: string, multi: boolean) => {
     setPicked((p) => p.map((v, j) => (j !== i ? v : multi ? (v.includes(label) ? v.filter((l) => l !== label) : [...v, label]) : [label])));
+    // One choice only: an option picked replaces a written answer, as writing one replaces the option.
+    if (!multi) setOther((o) => o.map((v, j) => (j === i ? '' : v)));
+  };
   const answerOf = (i: number) => [...picked[i], ...(other[i].trim() ? [other[i].trim()] : [])].join(', ');
   const complete = qs.every((_, i) => answerOf(i));
   const send = (allow: boolean) => async () => {

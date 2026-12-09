@@ -13,6 +13,7 @@ import {
   createSubtask,
   savePlan,
   getSubtask,
+  listLedger,
   listSubtasks,
   listTasks,
   updateSubtask,
@@ -1129,15 +1130,21 @@ const ECONOMY_TOOLS: Tool[] = [
       'Läs projektets ekonomi: inställningen (källor, budgetar, planer, anteckningar), summor per månad och kategori för de senaste 12 månaderna, månadens prognos, budgetläget, planernas marginal, mått, källornas status och de senaste posterna. Ange months för rader per post (bara de månaderna).',
     inputSchema: {
       type: 'object',
-      properties: { rows: { type: 'boolean', description: 'Ta med de senaste posterna rad för rad.' }, scripts: { type: 'boolean', description: 'Ta med källornas skript.' } },
+      properties: {
+        rows: { type: 'boolean', description: 'Ta med de senaste posterna rad för rad.' },
+        months: { type: 'array', items: { type: 'string', pattern: '^\\d{4}-\\d{2}$' }, description: 'Månader (YYYY-MM) att ta med alla poster för, rad för rad.' },
+        scripts: { type: 'boolean', description: 'Ta med källornas skript.' },
+      },
     },
     run: (a, ctx) => {
       const v = economyView(ctx.team.id);
+      const months = Array.isArray(a.months) ? a.months.filter((m): m is string => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m)) : [];
       const out = {
         ...v,
         sources: v.sources.map(({ scriptText, ...s }) => (a.scripts ? { ...s, scriptText } : s)),
         reports: v.reports.map(({ body, ...r }) => r),
         recent: a.rows ? v.recent : undefined,
+        rows: months.length ? listLedger(ctx.team.id, [...months].sort()[0]).filter((r) => months.includes(r.date.slice(0, 7))) : undefined,
       };
       return JSON.stringify(out, null, 1);
     },

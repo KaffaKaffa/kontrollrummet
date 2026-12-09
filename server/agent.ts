@@ -19,7 +19,7 @@ import { IMAGES_DIR, shownText } from './images.ts';
 import { infraEnv, infraSection } from './infra.ts';
 import { devAppsSection } from './devapps.ts';
 import { accountLabel, accountStatus, getAccount, hasSession, isFoundry } from './accounts.ts';
-import { ensureWorktree } from './worktree.ts';
+import { ensureWorktree, withWorktreeLock } from './worktree.ts';
 import { CHROME, serversFor, teamSecrets, wantsChrome } from './mcp-servers.ts';
 import { ANY_PR_URL, prNumberOf, providerFor } from './git.ts';
 
@@ -484,6 +484,8 @@ async function launch(
   const role = team.roles.find((r) => r.id === agent);
   if (!role) throw new Error(`rollen ${agent} finns inte i teams/${team.id}/roles/`);
 
+  // A sweep removing this card's worktree right now finishes first; after that it sees the card running.
+  if (subtask.worktree) await withWorktreeLock(subtask.worktree, async () => undefined);
   // No worktree yet, or it was removed after the card was done: (re)make it.
   if (role.worktree && (!subtask.worktree || !existsSync(subtask.worktree))) {
     try {
