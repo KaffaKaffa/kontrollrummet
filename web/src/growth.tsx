@@ -489,7 +489,7 @@ export function Growth({ team }: { team: Team }) {
   if (data.state === 'fetching')
     return (
       <div className="growth">
-        <Head eyebrow="Läser från källorna…" onRefresh={() => void refresh()} busy />
+        <Head eyebrow="Läser från källorna…" onRefresh={() => void refresh()} />
         <p className="empty">Hämtar de första siffrorna från {titles}…</p>
       </div>
     );
