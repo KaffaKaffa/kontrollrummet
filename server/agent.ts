@@ -27,7 +27,7 @@ import { endLingering } from './linger.ts';
 
 /** Roles that plan and follow up. They hand work out; they never do it, so they cannot edit. */
 const PLANNERS = new Set(['lead', 'bug', 'architect']);
-const HANDS_OFF = ['Edit', 'Write', 'NotebookEdit', 'Task'];
+const HANDS_OFF = ['Edit', 'Write', 'NotebookEdit', 'Task', 'Agent'];
 
 const PLANNER_RULE = `## Du delar ut, du gör inte
 

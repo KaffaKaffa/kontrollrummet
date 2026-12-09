@@ -429,6 +429,31 @@ function checkCap(ctx: Ctx, agent: string, pr: unknown) {
   );
 }
 
+/**
+ * One card per role in a task: the owner answers one colleague, not several clones of it.
+ * New work for a role that already has an open card in the task goes to that card;
+ * a big piece of work is split with subagents inside the card, not into more cards.
+ * Testers and the leads are not counted. Returns the reply when the work went to a card.
+ */
+async function toOpenCard(ctx: Ctx, agent: string, brief: string, dependsOn: number[] = []): Promise<string | null> {
+  const role = findRole(ctx.team, agent);
+  if (!role || role.kind === 'tester' || role.kind === 'lead' || role.kind === 'bug') return null;
+  if (role.id === ctx.role.id) {
+    throw new Error(`Du är själv ${who(role)} i den här uppgiften: gör det i ditt eget kort. Är det stort, dela upp det med subagenter (Agent) i stället för fler kort.`);
+  }
+  const same = listSubtasks().find((c) => c.taskId === ctx.subtask.taskId && c.team === ctx.team.id && c.agent === role.id && !CLOSED.has(c.status) && c.id !== ctx.subtask.id);
+  if (!same) return null;
+  const wait = dependsOn.length ? `\n\nBörja inte på det här förrän ${dependsOn.map((d) => `#${d}`).join(', ')} är klara.` : '';
+  const text = `${brief}${wait}`;
+  if (same.status === 'queued' && !same.sessionId) {
+    emitSubtask(updateSubtask(same.id, { brief: `${same.brief}\n\n---\n\n${text}` }));
+  } else {
+    await messageCard(same.id, `[${who(ctx.role)}, kort ${ctx.subtask.id}] Mer i samma uppgift. Gör det i det här kortet; är det stort, dela upp det med subagenter (Agent).\n\n${text}`);
+  }
+  addEvent(same.id, 'system', `Mer arbete från ${who(ctx.role)} (kort ${ctx.subtask.id}) i stället för ett kort till.`);
+  return `${who(role)} har redan kort #${same.id} i uppgiften, så det fick det här i stället för ett nytt kort. Ett kort per roll och uppgift: ${OWNER} svarar en medarbetare, inte flera.`;
+}
+
 function describe(s: Subtask): string {
   const parts = [`#${s.id} ${whoIn(s.team, s.agent)} [${s.status}]`, s.brief.split('\n')[0].slice(0, 140)];
   if (s.dependsOn.length) parts.push(`väntar på ${s.dependsOn.map((d) => `#${d}`).join(', ')}`);
@@ -526,7 +551,7 @@ const TOOLS: Tool[] = [
     name: 'create_subtask',
     kinds: ['lead', 'bug', 'tester'],
     description:
-      `Skapa ett kort åt en agent i teamet, under samma uppgift. Briefen ska stå på egna ben: agenten ser bara den. depends_on: kort som måste vara klara (status done, alltså PR mergad) innan det här startar. Du blir förälder och väcks när kortet rör sig. Högst ${MAX_OPEN} kort i arbete per uppgift (testare oräknade): nytt arbete väntar tills det som är öppet är mergat, utom kort som rättar en PR som redan är öppen (ange pr).`,
+      `Skapa ett kort åt en agent i teamet, under samma uppgift. Briefen ska stå på egna ben: agenten ser bara den. depends_on: kort som måste vara klara (status done, alltså PR mergad) innan det här startar. Du blir förälder och väcks när kortet rör sig. En roll har ett kort per uppgift: arbete åt en roll som redan har ett öppet kort i uppgiften går dit i stället för till ett nytt kort, så ge den hela steget i ett kort. Högst ${MAX_OPEN} kort i arbete per uppgift (testare oräknade): nytt arbete väntar tills det som är öppet är mergat, utom kort som rättar en PR som redan är öppen (ange pr).`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -538,7 +563,9 @@ const TOOLS: Tool[] = [
       },
       required: ['agent', 'brief'],
     },
-    run: (a, ctx) => {
+    run: async (a, ctx) => {
+      const merged = await toOpenCard(ctx, String(a.agent), String(a.brief), (a.depends_on ?? []).map(Number));
+      if (merged) return merged;
       if (ctx.role.kind !== 'tester') checkCap(ctx, String(a.agent), a.pr);
       // A tester is done when it reports; what it found belongs to the task's lead.
       const parent = ctx.role.kind === 'tester' ? (leadOf(ctx.subtask.taskId, ctx.team)?.id ?? ctx.subtask.id) : ctx.subtask.id;
@@ -550,7 +577,7 @@ const TOOLS: Tool[] = [
     name: 'delegate',
     kinds: ['app', 'designer', 'architect'],
     description:
-      'Lämna över något som hör till en annan agent, t.ex. ett nytt API-fält till backend eller samma ändring på Android. Blir ett eget kort under samma uppgift; teamleadern ser det. Gör inte jobbet själv. Arkitekten: be om underlag till planen (skisser, driftkostnad, juridik); du väntar alltid på svaret.',
+      'Lämna över något som hör till en annan agent, t.ex. ett nytt API-fält till backend eller samma ändring på Android. Blir ett eget kort under samma uppgift, eller går till agentens kort om den redan har ett i uppgiften; teamleadern ser det. Gör inte jobbet själv. Arkitekten: be om underlag till planen (skisser, driftkostnad, juridik); du väntar alltid på svaret.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -562,7 +589,7 @@ const TOOLS: Tool[] = [
       },
       required: ['agent', 'brief'],
     },
-    run: (a, ctx) => {
+    run: async (a, ctx) => {
       const lead = leadOf(ctx.subtask.taskId, ctx.team);
       // The architect asks for input to a plan the owner has not decided on: nothing is built yet, and the answer comes back to the plan.
       const planning = ctx.role.kind === 'architect';
@@ -570,7 +597,12 @@ const TOOLS: Tool[] = [
         ? `Underlag till en plan som arkitekten tar fram (kort ${ctx.subtask.id}). ${OWNER} har inte bestämt om planen ska genomföras: ta fram det som efterfrågas, men bygg eller ändra inget i produkten. Svara med resultatet i din rapport.\n\n${String(a.brief)}`
         : String(a.brief);
       const wait = Boolean(a.wait) || planning;
-      if (!planning) checkCap(ctx, String(a.agent), a.pr);
+      if (!planning) {
+        // The architect's questions for a plan are not work on the product: they keep their own card.
+        const merged = await toOpenCard(ctx, String(a.agent), brief);
+        if (merged) return wait ? `${merged} Du väcks inte av det kortet; ${lead ? `${whoIn(lead.team, lead.agent)} (kort ${lead.id}) följer det` : 'fråga teamleadern om läget'}.` : merged;
+        checkCap(ctx, String(a.agent), a.pr);
+      }
       const s = newCard(ctx, String(a.agent), brief, [], wait ? ctx.subtask.id : (lead?.id ?? ctx.subtask.id), a.repo ? String(a.repo) : null);
       if (wait) return `Kort #${s.id} skapat åt ${whoIn(s.team, s.agent)}. Rapportera watching nu; du väcks när det är klart.`;
       return `Kort #${s.id} skapat åt ${whoIn(s.team, s.agent)}.${lead ? ` ${whoIn(lead.team, lead.agent)} (kort ${lead.id}) följer det.` : ''}`;
