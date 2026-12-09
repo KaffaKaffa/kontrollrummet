@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="sv">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tillväxt – skiss (kort 725)</title>
+<!--
+  Sketch of the Growth page (part "Affärsläget") and the portfolio box. ALL DATA IS MADE UP.
+
+  Open without parameters for an index of all states. A single state: ?s=<state>&tema=ljust|mork
+  The sketch loads the app's own tokens.css and styles.css, so every class that is not
+  defined in <style id="nytt"> already exists in the app and is used unchanged.
+  <style id="nytt"> is the new CSS: copy it into web/src/styles.css as it is.
+  <style id="skiss"> belongs to the sketch only and is not built.
+  Run `npm install` first, for the display font.
+-->
+<link rel="stylesheet" href="../node_modules/@fontsource-variable/bricolage-grotesque/index.css">
+<link rel="stylesheet" href="../web/src/tokens.css">
+<link rel="stylesheet" href="../web/src/styles.css">
+
+<style id="nytt">
+/* ---- Tillväxt: page ---- */
+.growth { display: flex; flex-direction: column; gap: var(--space-20); width: 100%; margin: 0 auto; }
+/* --layout-content-max is 0px below 768px, so it may only be used from there. */
+@media (min-width: 768px) { .growth { max-width: var(--layout-content-max); } }
+.growth h2, .growth h3, .growth p, .portfolio h2, .portfolio p { margin: 0; }
+.growth-nav { align-self: flex-start; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.growth-nav button { flex: none; white-space: nowrap; }
+.growth-nav button:disabled { color: var(--color-fg-disabled); border: 1px dashed var(--color-line-default); background: transparent; cursor: default; }
+.growth-card { gap: var(--space-12); min-width: 0; }
+.growth-card h3 { font-size: var(--text-body-size); font-weight: 700; }
+.growth-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-16); align-items: start; }
+
+.growth-table { width: 100%; border-collapse: collapse; font-size: var(--text-body-sm-size); }
+.growth-table th, .growth-table td { padding: var(--space-8) var(--space-8); text-align: right; border-bottom: 1px solid var(--color-line-hairline); }
+.growth-table th:first-child:not(.group), .growth-table td:first-child { text-align: left; padding-left: 0; overflow-wrap: anywhere; }
+.growth-table th:last-child, .growth-table td:last-child { padding-right: 0; }
+.growth-table thead th { color: var(--color-fg-tertiary); font-size: var(--text-caption-size); font-weight: 600; }
+.growth-table thead tr:first-child th { border-bottom: 0; padding-bottom: 0; }
+.growth-table .group { border-left: 1px solid var(--color-line-hairline); padding-left: var(--space-16); }
+.growth-table tbody td { font-variant-numeric: tabular-nums; }
+.growth-table tfoot td { font-weight: 700; border-bottom: 0; font-variant-numeric: tabular-nums; }
+.growth-table .n { white-space: nowrap; }
+.growth-table th.text, .growth-table td.text { text-align: left; }
+
+.delta { white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--color-fg-tertiary); }
+.delta-up { color: var(--color-state-success-text); }
+.delta-down { color: var(--color-state-danger-text); }
+
+.mrr-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-12); }
+.mrr-value { font-family: var(--font-display); font-size: var(--text-display-size); line-height: 1.15; font-weight: 800; font-variant-numeric: tabular-nums; }
+.mrr-chart { display: block; width: 100%; height: 160px; overflow: visible; }
+.mrr-chart .grid { stroke: var(--color-line-hairline); stroke-width: 1; }
+.chart-line { fill: none; stroke: var(--color-chart-2); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.chart-area { fill: var(--color-chart-2); opacity: 0.1; }
+.chart-dot { fill: var(--color-chart-2); }
+.chart-box { position: relative; }
+.chart-y, .chart-x { color: var(--color-fg-tertiary); font-size: var(--text-caption-size); font-variant-numeric: tabular-nums; }
+.chart-x { display: flex; justify-content: space-between; gap: var(--space-8); }
+.chart-y { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-16); margin-bottom: var(--space-4); }
+.currency-list { display: flex; flex-direction: column; }
+.currency { display: grid; grid-template-columns: minmax(0, 1fr) 120px; gap: var(--space-12); align-items: center; padding: var(--space-12) 0; border-top: 1px solid var(--color-line-hairline); }
+.currency:first-child { border-top: 0; padding-top: 0; }
+.currency .mrr-value { font-size: var(--text-title-size); }
+.spark { display: block; width: 100%; height: 32px; overflow: visible; }
+
+.funnel { display: flex; flex-direction: column; gap: var(--space-12); margin: 0; padding: 0; list-style: none; }
+.funnel li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: var(--space-12); row-gap: var(--space-4); align-items: baseline; font-size: var(--text-body-sm-size); }
+.funnel .value { font-weight: 700; font-variant-numeric: tabular-nums; }
+.funnel .share { min-width: 88px; text-align: right; color: var(--color-fg-tertiary); font-size: var(--text-footnote-size); font-variant-numeric: tabular-nums; }
+.funnel .bar { grid-column: 1 / -1; height: var(--space-8); border-radius: var(--radius-full); background: var(--color-chart-empty); overflow: hidden; }
+.funnel .bar span { display: block; height: 100%; min-width: var(--space-4); border-radius: var(--radius-full); background: var(--color-chart-2); }
+.funnel .missing .value { color: var(--color-fg-tertiary); font-weight: 400; }
+.growth-note { color: var(--color-fg-tertiary); font-size: var(--text-footnote-size); }
+
+.growth-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-12); }
+.growth-alert > div { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.growth-alert strong { display: block; }
+
+.growth .empty-state a.btn { margin-top: var(--space-16); }
+.growth .empty-state p + p { margin-top: var(--space-8); }
+
+.plan-cards { display: none; }
+@media (max-width: 1023px) {
+  .growth-pair { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+  .growth .release { padding: var(--space-16); }
+  .growth-table.plan-table { display: none; }
+  .plan-cards { display: flex; flex-direction: column; }
+  .plan-cards .growth-table { margin-bottom: var(--space-16); }
+  .plan-cards .growth-table:last-child { margin-bottom: 0; }
+  .plan-cards caption { text-align: left; font-weight: 700; overflow-wrap: anywhere; padding-bottom: var(--space-4); }
+  .plan-cards tbody tr:last-child td { border-bottom: 0; }
+}
+
+/* ---- Portfolio: a drawer from the right, opened from the top bar, on top of any view ---- */
+.portfolio-link[aria-expanded='true'] { background: var(--color-surface-3); color: var(--color-fg-primary); }
+.drawer.portfolio { width: min(100%, calc(var(--space-160) * 3)); gap: var(--space-16); }
+.portfolio h2, .portfolio p { margin: 0; }
+.portfolio-body { flex: 1; min-height: 0; overflow-y: auto; }
+/* Row 1 of the top bar is already wider than a narrow window; it wraps, so the new button can be reached. */
+@media (max-width: 560px) {
+  .topbar .topbar-row { flex-wrap: wrap; justify-content: flex-end; height: auto; row-gap: var(--space-8); padding-top: var(--space-8); padding-bottom: var(--space-8); }
+}
+.portfolio-box { border: 1px solid var(--color-line-default); border-radius: var(--radius-16); background: var(--color-surface-1); overflow: hidden; }
+.portfolio-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 88px 48px; column-gap: var(--space-8); align-items: center; min-height: var(--comp-touch-target); padding: var(--space-8) var(--space-12); border-top: 1px solid var(--color-line-hairline); color: inherit; text-decoration: none; font-size: var(--text-body-sm-size); line-height: 1.35; font-variant-numeric: tabular-nums; }
+a.portfolio-row:hover { background: var(--color-surface-2); }
+a.portfolio-row:focus-visible { outline-offset: -2px; }
+.portfolio-head { border-top: 0; min-height: 0; color: var(--color-fg-tertiary); font-size: var(--text-caption-size); font-weight: 600; }
+.portfolio-row > :nth-child(2), .portfolio-row > :nth-child(3) { text-align: right; white-space: nowrap; }
+.portfolio-row small { display: block; font-size: var(--text-caption-size); font-weight: 400; }
+.portfolio-name { display: flex; align-items: center; gap: var(--space-8); min-width: 0; }
+.portfolio-name .team-logo { width: 20px; height: 20px; border-radius: 5px; font-size: 11px; }
+.portfolio-name > span:last-child { min-width: 0; }
+.portfolio-name b { display: block; overflow-wrap: anywhere; font-weight: 600; }
+/* A note about the row has its own line under the whole row, so it is never cut off. */
+.portfolio-row small.portfolio-note { grid-column: 1 / -1; padding-left: 28px; color: var(--color-fg-tertiary); }
+.portfolio-row small.portfolio-note.warn { color: var(--color-state-warning-text); }
+.portfolio-sum { font-weight: 700; background: var(--color-surface-2); border-top-color: var(--color-line-default); }
+.portfolio-row .spark { height: 24px; }
+</style>
+
+<style id="skiss">
+.sketch-tag { position: fixed; right: 8px; bottom: 8px; z-index: 20; padding: 4px 8px; border-radius: 6px; background: #000c; color: #fff; font: 600 11px system-ui; }
+.office-ph { display: grid; place-items: center; min-height: 480px; align-self: stretch; color: var(--color-fg-tertiary); font-size: 13px; background: repeating-linear-gradient(45deg, var(--color-surface-2) 0 12px, transparent 12px 24px); }
+.index { display: grid; gap: 24px; padding: 24px; }
+.index h2 { margin: 0 0 8px; font: 600 14px system-ui; }
+.index iframe { border: 1px solid #888; height: 900px; }
+</style>
+
+<body>
+<script>
+const q = new URLSearchParams(location.search);
+const state = q.get('s');
+const dark = q.get('tema') === 'mork';
+document.documentElement.classList.toggle('dark', dark);
+document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+
+const STATES = {
+  affar: 'Affärsläget – normalt (lång plan, stora tal, negativ förändring)',
+  ny: 'Affärsläget – bara några dagars historik',
+  fel: 'Affärsläget – en källa svarar inte',
+  valutor: 'Affärsläget – flera valutor',
+  delvis: 'Affärsläget – källan lämnar inte alla tal',
+  hamtar: 'Affärsläget – första hämtningen',
+  tom: 'Affärsläget – inga källor',
+  'portfolj-stangd': 'Portföljen stängd – knappen i toppraden',
+  portfolj: 'Portföljen öppen – låda från höger',
+  'portfolj-valutor': 'Portföljen – flera valutor i summan',
+};
+
+/* ---------- format ---------- */
+const num = (n) => new Intl.NumberFormat('sv-SE').format(n);
+const money = (n, c = 'SEK') => new Intl.NumberFormat('sv-SE', { style: 'currency', currency: c, maximumFractionDigits: 0 }).format(n);
+const compact = (n, c = 'SEK') => n >= 1e6 ? new Intl.NumberFormat('sv-SE', { style: 'currency', currency: c, notation: 'compact', maximumFractionDigits: 1 }).format(n) : money(n, c);
+const delta = (n, unit = '', title = '') => {
+  if (n === null) return `<span class="delta" title="${title || 'Historiken räcker inte än'}">–</span>`;
+  const cls = n > 0 ? 'delta-up' : n < 0 ? 'delta-down' : '';
+  const sign = n > 0 ? '+' : n < 0 ? '−' : '±';
+  return `<span class="delta ${cls}">${sign}${new Intl.NumberFormat('sv-SE').format(Math.abs(n))}${unit}</span>`;
+};
+
+/* ---------- charts ---------- */
+const points = (v, w, h) => {
+  const min = Math.min(...v), max = Math.max(...v), span = max - min || 1;
+  return v.map((y, i) => [v.length > 1 ? (i / (v.length - 1)) * w : w, max === min ? h / 2 : h - 3 - ((y - min) / span) * (h - 6)]);
+};
+const path = (p) => p.map((c, i) => `${i ? 'L' : 'M'}${c[0].toFixed(1)} ${c[1].toFixed(1)}`).join('');
+const spark = (v, label) => `<svg class="spark" viewBox="0 0 100 32" preserveAspectRatio="none" role="img" aria-label="${label}"><path class="chart-line" d="${path(points(v, 100, 32))}"/></svg>`;
+const chart = (v, currency, from, to) => {
+  const p = points(v, 600, 160), last = p[p.length - 1];
+  return `<div class="chart-box"><div class="chart-y"><span>Lägst ${money(Math.min(...v), currency)}</span><span>Högst ${money(Math.max(...v), currency)}</span></div>
+  <svg class="mrr-chart" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="MRR i ${currency} från ${from} till ${to}">
+  ${[3, 80, 157].map((y) => `<line class="grid" x1="0" x2="600" y1="${y}" y2="${y}"/>`).join('')}
+  <path class="chart-area" d="${path(p)}L600 160L${p[0][0]} 160Z"/><path class="chart-line" d="${path(p)}"/>
+  <path class="chart-dot-ring" d="M${last[0]} ${last[1]}h0.01" stroke="var(--color-chart-2)" stroke-width="8" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
+  <div class="chart-x"><span>${from}</span><span>${to}</span></div></div>`;
+};
+const series = (from, to, n = 30) => Array.from({ length: n }, (_, i) => i === n - 1 ? to : Math.round(from + (to - from) * (i / (n - 1)) + Math.sin(i * 1.7) * Math.abs(to - from) * 0.07));
+
+/* ---------- top bar: copy of App.tsx, with the new tab ---------- */
+const LOGO = { Matkassen: '#2f8f5b' };
+const logo = (name) => `<span class="team-logo team-logo-initials" style="width:20px;height:20px;background:hsl(${[...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0)} 55% 45%)">${name[0]}</span>`;
+const fa = (d) => `<svg viewBox="0 0 640 640" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="${d}"/></svg>`;
+const topbar = (view, open) => `<header class="topbar">
+ <div class="topbar-row">
+  <h1 class="wordmark"><span class="wordmark-short">K</span><span class="wordmark-long">Kontroll<span>rummet</span></span></h1>
+  <div class="team-menu"><button type="button" class="team-menu-btn">${logo('Matkassen')}<span class="team-menu-name">Matkassen</span><span class="count num">2</span><svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button></div>
+  <div class="topbar-spacer"></div>
+  <p class="topbar-status"><span class="pulse"></span><span class="num">2/5</span> <span class="status-long">&nbsp;vid tangentbordet</span></p>
+  <button type="button" class="icon-btn restart-btn">↻</button>
+  <a class="godfather-link"><img src="../library/avatars/godfather.png" alt="" width="32" height="32"></a>
+  <div class="usage">${[['5 h', 38, 55], ['Vecka', 62, 70]].map(([l, p, t]) => `<div class="usage-row"><span class="usage-ring" style="--p:${p};--t:${t}"><i class="usage-ring-use"></i><i class="usage-ring-time"></i></span><span class="usage-text">${l} <b class="num">${p}%</b></span></div>`).join('')}</div>
+  <button type="button" class="icon-btn settings-link portfolio-link" title="Portföljen" aria-label="Portföljen" aria-haspopup="dialog" aria-expanded="${!!open}"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4v16h16"/><path d="m7 15 4-4 3 3 5-6"/></svg></button>
+  <button type="button" class="icon-btn" title="Systemnotiser">${fa('M320 64C306.7 64 296 74.7 296 88L296 97.7C214.6 109.3 152 179.4 152 264L152 278.5C152 316.2 142 353.2 123 385.8L101.1 423.2C97.8 429 96 435.5 96 442.2C96 463.1 112.9 480 133.8 480L506.2 480C527.1 480 544 463.1 544 442.2C544 435.5 542.2 428.9 538.9 423.2L517 385.7C498 353.1 488 316.1 488 278.4L488 263.9C488 179.3 425.4 109.2 344 97.6L344 87.9C344 74.6 333.3 63.9 320 63.9zM488.4 432L151.5 432L164.4 409.9C187.7 370 200 324.6 200 278.5L200 264C200 197.7 253.7 144 320 144C386.3 144 440 197.7 440 264L440 278.5C440 324.7 452.3 370 475.5 409.9L488.4 432zM252.1 528C262 556 288.7 576 320 576C351.3 576 378 556 387.9 528L252.1 528z')}</button>
+  <button type="button" class="icon-btn theme-toggle" title="Tema">${fa('M344 526.6L344 113.3C447.6 125.3 528 213.2 528 320C528 426.8 447.6 514.7 344 526.6zM296 526.6C192.4 514.7 112 426.8 112 320C112 213.2 192.4 125.3 296 113.4L296 526.7zM320 576C461.4 576 576 461.4 576 320C576 178.6 461.4 64 320 64C178.6 64 64 178.6 64 320C64 461.4 178.6 576 320 576z')}</button>
+  <a class="icon-btn settings-link" title="Inställningar för appen"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8" stroke-dasharray="3 3"/></svg></a>
+ </div>
+ <div class="topbar-sub"><nav aria-label="Vyer" class="tabs">
+  <a href="#" ${view === 'office' ? 'aria-current="page"' : ''}>Kontoret</a><a href="#">Planer <span class="count num">1</span></a><a href="#">Releases</a><a href="#" ${view === 'growth' ? 'aria-current="page"' : ''}>Tillväxt</a><a href="#">Inställningar</a>
+ </nav></div>
+</header>`;
+
+/* ---------- growth page ---------- */
+const PARTS = ['Affärsläget', 'Översikt', 'Utkast', 'Kampanjer', 'Trådar', 'Statistik', 'Experiment', 'Mediebank'];
+const head = (eyebrow, button = true) => `<header class="releases-head"><div><h2 class="section-title">Tillväxt</h2><p class="eyebrow">${eyebrow}</p></div>${button ? '<button type="button" class="btn">Uppdatera</button>' : ''}</header>
+<div class="segmented growth-nav" role="tablist" aria-label="Delar">${PARTS.map((p, i) => `<button type="button" role="tab" aria-selected="${!i}" ${i ? 'disabled title="Kommer senare"' : ''}>${p}</button>`).join('')}</div>`;
+
+// [plan, users, u7, u30, paying, p7, p30]
+const PLANS = [
+  ['Gratis', 1284930, 4120, 18304, null, null, null],
+  ['Plus', 3412, 38, 164, 3412, 38, 164],
+  ['Plus årsvis', 1208, 4, -12, 1208, 4, -12],
+  ['Familj och kollektiv med delad inköpslista, årsvis', 286, -3, -21, 279, -3, -19],
+];
+const sum = (rows, i) => rows.every((r) => r[i] === null) ? null : rows.reduce((a, r) => a + (r[i] || 0), 0);
+const total = (rows) => ['Summa', ...[1, 2, 3, 4, 5, 6].map((i) => sum(rows, i))];
+const val = (v) => v === null ? '<span class="delta">–</span>' : num(v);
+const d = (v, short) => delta(short ? null : v);
+const planCard = (rows, short7, short30) => {
+  const cells = (r) => [val(r[1]), r[4] === null ? '<span class="delta">–</span>' : d(r[2], short7), r[4] === null && r[1] === null ? '' : d(r[3], short30)];
+  const wide = (r) => `<td class="n group">${val(r[1])}</td><td class="n">${d(r[2], short7)}</td><td class="n">${d(r[3], short30)}</td><td class="n group">${val(r[4])}</td><td class="n">${r[4] === null ? '' : d(r[5], short7)}</td><td class="n">${r[4] === null ? '' : d(r[6], short30)}</td>`;
+  const t = total(rows);
+  const card = (r) => `<table class="growth-table"><caption>${r[0]}</caption><thead><tr><th></th><th>Antal</th><th>7 d</th><th>30 d</th></tr></thead><tbody>
+    <tr><td>Användare</td><td>${val(r[1])}</td><td>${d(r[2], short7)}</td><td>${d(r[3], short30)}</td></tr>
+    <tr><td>Betalande</td><td>${val(r[4])}</td><td>${r[4] === null ? '' : d(r[5], short7)}</td><td>${r[4] === null ? '' : d(r[6], short30)}</td></tr></tbody></table>`;
+  return `<section class="release growth-card" aria-label="Per plan"><h3>Per plan</h3>
+   <table class="growth-table plan-table"><thead>
+    <tr><th rowspan="2">Plan</th><th class="group" colspan="3">Användare</th><th class="group" colspan="3">Betalande</th></tr>
+    <tr><th class="group">Antal</th><th>7 d</th><th>30 d</th><th class="group">Antal</th><th>7 d</th><th>30 d</th></tr></thead>
+    <tbody>${rows.map((r) => `<tr><td>${r[0]}</td>${wide(r)}</tr>`).join('')}</tbody>
+    <tfoot><tr><td>Summa</td>${wide(t)}</tr></tfoot></table>
+   <div class="plan-cards">${[...rows, t].map(card).join('')}</div></section>`;
+};
+
+const mrr = (body, title = 'MRR · SEK', note = 'Årsplaner delat på tolv.') => `<section class="release growth-card" aria-label="MRR"><div class="release-head"><h3>${title}</h3><span class="growth-note">${note}</span></div>${body}</section>`;
+const mrrOne = (value, d30, values, from, to) => `<div class="mrr-row"><span class="mrr-value">${money(value)}</span><span>${d30}</span></div>${chart(values, 'SEK', from, to)}`;
+
+// [label, value, share, width%]
+const funnel = (steps, note = '') => `<section class="release growth-card" aria-label="Tratten"><div class="release-head"><h3>Tratten</h3><span class="growth-note">Senaste 7 dagarna</span></div>
+ <ol class="funnel">${steps.map(([l, v, s, w]) => `<li class="${v === null ? 'missing' : ''}"><span>${l}</span><span class="value">${v === null ? 'Ingen källa' : num(v)}</span><span class="share">${s}</span><div class="bar">${v === null ? '' : `<span style="width:${w}%"></span>`}</div></li>`).join('')}</ol>${note}</section>`;
+const FUNNEL = [['Besök', 48200, '', 100], ['Registrerade', 4120, '8,5 % av besök', 8.5], ['Aktiverade', 1730, '42 % av förra', 3.6], ['Nya betalande', 96, '5,5 % av förra', 0.2]];
+
+const trials = (rows, count) => `<section class="release growth-card" aria-label="Provperioder"><div class="release-head"><h3>Provperioder som löper ut</h3><span class="growth-note">Närmaste 7 dagarna · ${count}</span></div>${rows}</section>`;
+const trialTable = `<table class="growth-table"><thead><tr><th>Dag</th><th class="text">Plan</th><th>Antal</th></tr></thead><tbody>
+ ${[['i dag', 'Plus', 14], ['ons 9 dec', 'Plus', 9], ['ons 9 dec', 'Familj och kollektiv med delad inköpslista, årsvis', 2], ['fre 11 dec', 'Plus årsvis', 6], ['mån 14 dec', 'Plus', 21]].map((r) => `<tr><td class="n">${r[0]}</td><td class="text">${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</tbody></table>`;
+
+const cancels = (body, note = '') => `<section class="release growth-card" aria-label="Uppsägningar"><div class="release-head"><h3>Uppsägningar</h3><span class="growth-note">${note}</span></div>${body}</section>`;
+const cancelTable = (short30) => `<table class="growth-table"><thead><tr><th>Plan</th><th>7 d</th><th>30 d</th></tr></thead><tbody>
+ ${[['Plus', 11, 47], ['Plus årsvis', 6, 31], ['Familj och kollektiv med delad inköpslista, årsvis', 4, 22]].map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${short30 ? delta(null) : r[2]}</td></tr>`).join('')}</tbody>
+ <tfoot><tr><td>Summa</td><td>21</td><td>${short30 ? delta(null) : 100}</td></tr></tfoot></table>`;
+
+const page = (kind) => {
+  if (kind === 'tom') return head('Inga källor än.', false) + `<div class="empty-state"><p class="empty-title">Inga siffror än.</p><p>Lägg till en källa under Infrastruktur, till exempel Stripe, appens egen statistik eller en SQL-fråga.</p><p class="growth-note">Trenden börjar den dag källan läggs in. Bara sammanräknade tal sparas.</p><a class="btn btn-primary" href="#">Öppna Infrastruktur</a></div>`;
+  if (kind === 'hamtar') return head('Läser från källorna…') + `<p class="empty">Hämtar de första siffrorna från Stripe…</p>`;
+  const short = kind === 'ny';
+  const eyebrow = { affar: 'Läst från Stripe och appens statistik för 12 min sedan.', ny: 'Läst från Stripe för 12 min sedan. Historik sedan 5 dec.', fel: 'Senast läst för 2 dagar sedan.', valutor: 'Läst från Stripe för 12 min sedan.', delvis: 'Läst från appens statistik för 12 min sedan.' }[kind];
+  const alert = kind === 'fel' ? `<div class="blocked growth-alert" role="alert"><div><strong>Stripe svarar inte: 401, nyckeln godtas inte.</strong>Siffrorna nedan är från sön 6 dec 09:00. Nytt försök om 40 min.</div><a class="btn" href="#">Öppna Infrastruktur</a></div>` : '';
+  const money_ = kind === 'valutor'
+    ? mrr(`<div class="currency-list">${[['SEK', 842300, 6.2, [790000, 842300]], ['EUR', 12480, -3.4, [12920, 12480]], ['USD', 3150, 11, [2840, 3150]], ['NOK', 1284000, 0, [1284000, 1284000]]].map(([c, v, p, s]) => `<div class="currency"><div><div class="growth-note">${c}</div><div class="mrr-row"><span class="mrr-value">${money(v, c)}</span><span>${delta(p, ' %')} <span class="growth-note">30 d</span></span></div></div>${spark(s[0] === s[1] ? [s[0], s[1]] : series(s[0], s[1]), `MRR i ${c}, 30 dagar`)}</div>`).join('')}</div>`, 'MRR · per valuta', 'Räknas inte om. Årsplaner delat på tolv.')
+    : short
+      ? mrr(mrrOne(842300, `<span class="growth-note">Förändringen visas efter 7 dagar.</span>`, [838100, 839400, 839000, 842300], '5 dec', 'i dag') + `<p class="growth-note">Historiken börjar 5 dec, den dag källan lades in.</p>`)
+      : mrr(mrrOne(842300, `${delta(6.2, ' %')} <span class="growth-note">30 dagar</span>`, series(793100, 842300), '9 nov', kind === 'fel' ? '6 dec' : 'i dag'));
+  if (kind === 'delvis') {
+    const rows = PLANS.map((r) => [r[0], r[1], r[2], r[3], r[4], r[5], r[6]]);
+    return head(eyebrow) + planCard(rows) + `<div class="growth-pair">${money_}${funnel([['Besök', null, '', 0], ['Registrerade', 4120, '', 100], ['Aktiverade', 1730, '42 % av förra', 42], ['Nya betalande', null, '', 0]], '<p class="growth-note">Lägg till en källa för det som saknas under <a href="#">Infrastruktur</a>.</p>')}</div>
+    <div class="growth-pair">${trials('<p class="growth-note">Appens statistik lämnar inte provperioder.</p>', '–')}${cancels('<p class="growth-note">Appens statistik lämnar inte uppsägningar.</p>')}</div>`;
+  }
+  return head(eyebrow) + alert + planCard(PLANS, short, short) + `<div class="growth-pair">${money_}${funnel(FUNNEL)}</div><div class="growth-pair">${trials(trialTable, '52')}${cancels(cancelTable(short))}</div>`;
+};
+
+/* ---------- start page ---------- */
+const prow = ([name, note, warn, paying, pd, amount, md, values, cur = 'SEK']) => `<a class="portfolio-row" href="#" title="${name}">
+ <span class="portfolio-name">${logo(name)}<span><b>${name}</b></span></span>
+ <span>${num(paying)}<small>${delta(pd)}</small></span>
+ <span title="${money(amount, cur)}">${compact(amount, cur)}<small>${delta(md, ' %')}</small></span>
+ <span>${values ? spark(values, `MRR för ${name}, 30 dagar`) : ''}</span>${note ? `<small class="portfolio-note ${warn ? 'warn' : ''}">${note}</small>` : ''}</a>`;
+const portfolio = (multi) => {
+  const rows = [
+    ['Matkassen', '', false, 4899, 133, 842300, 6.2, series(793100, 842300)],
+    ['Verkstadsloggen för små och medelstora cykelverkstäder', '', false, 12840, -214, 2418000, -4.1, series(2521000, 2418000)],
+    ['Bokningsboken', 'Källan svarar inte · siffror från 6 dec', true, 318, 6, 47650, 1.8, series(46800, 47650)],
+    ['Kvittofällan', 'Historik sedan 5 dec', false, 12, null, 1188, null, series(1050, 1188, 4)],
+  ];
+  if (multi) rows.push(['Frostvakten', '', false, 640, 18, 12480, -3.4, series(12920, 12480), 'EUR'], ['Trailmap', 'Flera valutor', false, 91, 9, 3150, 11, series(2840, 3150), 'USD']);
+  const sek = rows.filter((r) => !r[8]).reduce((a, r) => a + r[5], 0);
+  const sumMoney = multi
+    ? `${compact(sek)}<br>${money(12480, 'EUR')}<br>${money(3150, 'USD')}`
+    : `${compact(sek)}<small>${delta(-1.6, ' %')}</small>`;
+  const paying = rows.reduce((a, r) => a + r[3], 0);
+  return `<div class="scrim scrim-drawer"><div class="drawer portfolio" role="dialog" aria-modal="true" aria-label="Portföljen">
+  <header class="modal-head"><div><h2>Portföljen</h2><p class="eyebrow">Alla projekt med källor · förändring över 30 dagar</p></div><button type="button" class="btn btn-quiet modal-close">Stäng</button></header>
+  <div class="portfolio-body"><div class="portfolio-box"><div class="portfolio-row portfolio-head"><span>Projekt</span><span>Betalande</span><span>MRR · 30 d</span><span></span></div>
+  ${rows.map(prow).join('')}
+  <div class="portfolio-row portfolio-sum"><span>Summa</span><span>${num(paying)}<small>${delta(multi ? -48 : -75)}</small></span><span>${sumMoney}</span><span>${multi ? '' : spark(series(3360000, sek), 'Summan av MRR, 30 dagar')}</span></div></div></div></div></div>`;
+};
+const composer = `<section class="hero"><img src="../library/avatars/godfather.png" alt="" width="56" height="56" style="border-radius:50%"><div class="hero-main">
+ <div class="segmented"><button type="button" aria-selected="true">Teamleadern</button><button type="button">Planera</button><button type="button">Fyndlista</button><button type="button">Direkt</button></div>
+ <form class="composer"><textarea rows="3" placeholder="Vad ska teamet göra? Teamleadern delar upp det."></textarea><div class="composer-bar"><span class="hint"></span><button type="button" class="btn btn-primary">Skicka</button></div></form></div></section>`;
+const board = `<aside class="board-column" aria-label="Boarden">${composer}<section class="inbox"><h2 class="section-title">Inkorgen</h2><p class="inbox-sub">Kräver beslut</p><p class="eyebrow">(befintligt innehåll, oförändrat)</p></section></aside>`;
+
+/* ---------- render ---------- */
+if (!state) {
+  document.body.innerHTML = `<div class="index">${Object.entries(STATES).map(([s, l]) => ['ljust', 'mork'].map((t) => `<section><h2>${l} · ${t === 'mork' ? 'mörkt' : 'ljust'} · <a href="?s=${s}&tema=${t}">öppna</a></h2><iframe width="1440" src="?s=${s}&tema=${t}"></iframe></section>`).join('')).join('')}</div>`;
+} else {
+  let body;
+  const open = state.startsWith('portfolj') && state !== 'portfolj-stangd';
+  if (state.startsWith('portfolj')) body = `${topbar('office', open)}<main><div class="office-layout">${board}<div class="office-ph">Kontoret (befintligt)</div></div></main>${open ? portfolio(state === 'portfolj-valutor') : ''}`;
+  else body = `${topbar('growth')}<main><div class="growth">${page(state)}</div></main>`;
+  document.body.innerHTML = `<div class="shell">${body}</div><div class="sketch-tag">SKISS · påhittad exempeldata</div>`;
+}
+</script>
+</body>
+</html>
