@@ -119,10 +119,17 @@ export function cleanItems(raw: unknown): InfraItem[] {
 
 const live = (team: Team) => team.infraItems.filter((i) => !i.suggested);
 const expand = (v: string) => (v.startsWith('~') ? expandHome(v.replace(/^~(?=[\\/]|$)/, '~/').replace('~//', '~/')) : v);
+/** Variables that are folders: expanded also when read from the keychain. */
+const PATHS = new Set(['AZURE_PORTAL_CONFIG_DIR']);
 const resolveEnv = (env: Record<string, string> | undefined) =>
   Object.fromEntries(
     Object.entries(env ?? {})
-      .map(([k, v]) => [k, v.startsWith('secret:') ? readSecret(v.slice(7)) : expand(v)] as const)
+      .map(([k, v]) => {
+        if (!v.startsWith('secret:')) return [k, expand(v)] as const;
+        // A secret is passed as it is, but a profile folder in one is a path like any other (roles.ts infraPortalDir).
+        const secret = readSecret(v.slice(7));
+        return [k, secret && PATHS.has(k) ? expand(secret.trim()) : secret] as const;
+      })
       .filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== ''),
   );
 
