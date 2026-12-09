@@ -111,6 +111,30 @@ function EconomySwitch({ team }: { team: Team }) {
   );
 }
 
+/** The Tillväxt tab, off until the owner turns it on. Its numbers come from sources added under Infrastruktur. */
+function GrowthSwitch({ team }: { team: Team }) {
+  const act = useAction();
+  const toggle = () =>
+    act.run(async () => {
+      const out = await put(`/api/teams/${team.id}/growth`, { enabled: !team.growth });
+      if (!team.growth) location.hash = `#/${team.id}/growth`;
+      return out;
+    });
+  return (
+    <Section
+      title="Tillväxt"
+      note="En flik med affärsläget: användare och betalande per plan, intäkt, tratt och provperioder. Siffrorna läses från en adress i din app, som läggs till som en post under Infrastruktur (fältet Affärssiffror). Bara sammanräknade tal sparas."
+    >
+      <div className="row">
+        <button type="button" className="btn" disabled={act.busy} onClick={() => void toggle()}>
+          {team.growth ? 'Stäng av Tillväxt-fliken' : 'Aktivera Tillväxt-fliken'}
+        </button>
+        {act.error && <span className="composer-error">{act.error}</span>}
+      </div>
+    </Section>
+  );
+}
+
 function General({ board, team }: { board: Board; team: Team }) {
   const [name, setName] = useState(team.name);
   const [baseBranch, setBaseBranch] = useState(team.baseBranch);
@@ -403,6 +427,7 @@ function ItemCard({
   const [secret, setSecret] = useState(item.login?.secret ?? '');
   const [check, setCheck] = useState(item.check ? commandLine(item.check.command) : '');
   const [monitor, setMonitor] = useState(monitorLines(item.monitor));
+  const [metrics, setMetrics] = useState(item.metrics ? lines(item.metrics as unknown as Record<string, string>, ': ') : '');
   if (!editing) {
     const fs = Object.entries(item.facts);
     return (
@@ -411,6 +436,7 @@ function ItemCard({
           <strong>{item.title}</strong>
           <span className="chip">{item.kind}</span>
           {item.monitor && <span className="chip">felbevakning</span>}
+          {item.metrics && <span className="chip">affärssiffror</span>}
         </header>
         {fs.length > 0 && (
           <dl className="infra-facts">
@@ -452,6 +478,7 @@ function ItemCard({
   const save = () => {
     const steps = login.split('\n').map((l) => l.trim()).filter(Boolean).map(words);
     const m = parseLines(monitor, ':');
+    const mt = parseLines(metrics, ':');
     const le = parseLines(loginEnv, '=');
     onSave({
       ...item,
@@ -465,6 +492,7 @@ function ItemCard({
           : undefined,
       check: check.trim() ? { ...(item.check?.env ? { env: item.check.env } : {}), command: words(check) } : undefined,
       monitor: m.type ? (m as unknown as InfraItem['monitor']) : undefined,
+      metrics: mt.type ? (mt as unknown as InfraItem['metrics']) : undefined,
     });
   };
   return (
@@ -513,6 +541,10 @@ function ItemCard({
           <label className="field">
             <span>Felbevakning (type: sentry | appInsights | googleLogging, och dess fält)</span>
             <textarea rows={3} value={monitor} onChange={(e) => setMonitor(e.target.value)} placeholder={'type: sentry\norg: min-org\nproject: mitt-projekt'} />
+          </label>
+          <label className="field">
+            <span>Affärssiffror (type: http, url och eventuellt secret: namnet på nyckeln)</span>
+            <textarea rows={3} value={metrics} onChange={(e) => setMetrics(e.target.value)} placeholder={'type: http\nurl: https://min-app.example/api/growth\nsecret: growth-token'} />
           </label>
         </details>
         <div className="settings-actions">
@@ -915,6 +947,7 @@ export function ProjectSettings({ board, team, extra }: { board: Board; team: Te
           <TeamGraph team={team} />
           <People key={`${team.id}-people`} team={team} />
           <EconomySwitch team={team} />
+          <GrowthSwitch team={team} />
           {extra}
           <Agents team={team} library={library} />
           <Skills team={team} library={library} />

@@ -11,7 +11,7 @@ import { claudeEnv } from './claude-run.ts';
 import { cleanDevApps, getTeam } from './roles.ts';
 import { saveTeamSettings } from './project.ts';
 import { bus } from './bus.ts';
-import type { InfraConfig, InfraItem, InfraMonitor, MonitorConfig, Team } from './roles.ts';
+import type { InfraConfig, InfraItem, InfraMetrics, InfraMonitor, MonitorConfig, Team } from './roles.ts';
 
 const run = promisify(execFile);
 
@@ -71,6 +71,14 @@ function cleanMonitor(m: unknown): InfraMonitor | undefined {
   return undefined;
 }
 
+function cleanMetrics(m: unknown): InfraMetrics | undefined {
+  if (!m || typeof m !== 'object') return undefined;
+  const r = m as Record<string, unknown>;
+  const s = (k: string) => (typeof r[k] === 'string' ? (r[k] as string).trim() : '');
+  if (r.type === 'http' && /^https?:\/\//.test(s('url'))) return { type: 'http', url: s('url').slice(0, 500), ...(/^[\w.-]{3,80}$/.test(s('secret')) ? { secret: s('secret') } : {}) };
+  return undefined;
+}
+
 /** An item as it may be saved: what an agent or the page sends is checked here, never trusted. */
 export function cleanItem(raw: unknown, taken = new Set<string>()): InfraItem | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -97,6 +105,7 @@ export function cleanItem(raw: unknown, taken = new Set<string>()): InfraItem | 
   const check = command && reads ? { ...(cleanStepEnv(c?.env) ? { env: cleanStepEnv(c?.env) } : {}), command } : undefined;
   const env = cleanEnv(r.env);
   const monitor = cleanMonitor(r.monitor);
+  const metrics = cleanMetrics(r.metrics);
   return {
     id,
     title,
@@ -107,6 +116,7 @@ export function cleanItem(raw: unknown, taken = new Set<string>()): InfraItem | 
     ...(login ? { login } : {}),
     ...(check ? { check } : {}),
     ...(monitor ? { monitor } : {}),
+    ...(metrics ? { metrics } : {}),
     ...(typeof r.source === 'string' && r.source.trim() ? { source: r.source.trim().slice(0, 300) } : {}),
     ...(r.suggested === true ? { suggested: true } : {}),
   };

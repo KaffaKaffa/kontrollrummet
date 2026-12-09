@@ -13,6 +13,7 @@ export function Modal({
   children,
   wide,
   drawer,
+  className,
 }: {
   label: string;
   onClose: () => void;
@@ -20,6 +21,8 @@ export function Modal({
   wide?: boolean;
   /** Slides in from the right edge instead of sitting in the middle. */
   drawer?: boolean;
+  /** Extra class on the dialog itself. */
+  className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // Callers pass a new onClose every render (a card drawer re-renders on each line an agent writes);
@@ -51,7 +54,7 @@ export function Modal({
   }, []);
   return (
     <div className={`scrim ${drawer ? 'scrim-drawer' : ''}`} onMouseDown={(e) => e.target === e.currentTarget && closeRef.current()}>
-      <div className={drawer ? 'drawer' : `modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={label} ref={ref}>
+      <div className={drawer ? `drawer ${className ?? ''}`.trim() : `modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={label} ref={ref}>
         {children}
       </div>
     </div>

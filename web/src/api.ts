@@ -147,6 +147,8 @@ export interface Team {
   hasReleases: boolean;
   /** The Ekonomi tab is on. */
   economy: boolean;
+  /** The Tillväxt tab is on. */
+  growth: boolean;
   /** The people in the project: who merges, decides, reviews. */
   people: { name: string; account?: string; does?: string }[];
   roles: Role[];
@@ -169,6 +171,7 @@ export interface InfraItem {
   login?: { env?: Record<string, string>; steps?: string[][]; url?: string; secret?: string };
   check?: { env?: Record<string, string>; command: string[] };
   monitor?: InfraMonitor;
+  metrics?: { type: 'http'; url: string; secret?: string };
   source?: string;
   suggested?: boolean;
 }

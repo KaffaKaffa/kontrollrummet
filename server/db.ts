@@ -749,3 +749,64 @@ export function latestMetrics(team: string): (MetricRow & { previous: number | n
     return { ...last, previous: prev?.value ?? null };
   });
 }
+
+// ---------------------------------------------------------------- growth
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS growth_snapshots (
+    team TEXT NOT NULL,
+    source TEXT NOT NULL,
+    day TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (team, source, day)
+  );
+  CREATE TABLE IF NOT EXISTS growth_runs (
+    team TEXT NOT NULL,
+    source TEXT NOT NULL,
+    at TEXT NOT NULL,
+    ok INTEGER NOT NULL,
+    error TEXT,
+    ok_at TEXT,
+    PRIMARY KEY (team, source)
+  );
+`);
+
+export interface GrowthRun {
+  source: string;
+  at: string;
+  ok: boolean;
+  error: string | null;
+  okAt: string | null;
+}
+
+export function saveGrowthSnapshot(team: string, source: string, day: string, data: unknown) {
+  db.prepare(
+    'INSERT INTO growth_snapshots (team, source, day, data) VALUES (?, ?, ?, ?) ON CONFLICT (team, source, day) DO UPDATE SET data = excluded.data',
+  ).run(team, source, day, JSON.stringify(data));
+}
+
+export function listGrowthSnapshots(team: string): { source: string; day: string; data: unknown }[] {
+  return (db.prepare('SELECT source, day, data FROM growth_snapshots WHERE team = ? ORDER BY day').all(team) as Row[]).map((r) => ({
+    source: String(r.source),
+    day: String(r.day),
+    data: JSON.parse(String(r.data)),
+  }));
+}
+
+export function setGrowthRun(team: string, source: string, ok: boolean, error: string | null) {
+  const now = new Date().toISOString();
+  db.prepare(
+    `INSERT INTO growth_runs (team, source, at, ok, error, ok_at) VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT (team, source) DO UPDATE SET at = excluded.at, ok = excluded.ok, error = excluded.error, ok_at = CASE WHEN excluded.ok = 1 THEN excluded.at ELSE growth_runs.ok_at END`,
+  ).run(team, source, now, ok ? 1 : 0, error, ok ? now : null);
+}
+
+export function listGrowthRuns(team: string): GrowthRun[] {
+  return (db.prepare('SELECT * FROM growth_runs WHERE team = ?').all(team) as Row[]).map((r) => ({
+    source: String(r.source),
+    at: String(r.at),
+    ok: r.ok === 1,
+    error: r.error ? String(r.error) : null,
+    okAt: r.ok_at ? String(r.ok_at) : null,
+  }));
+}

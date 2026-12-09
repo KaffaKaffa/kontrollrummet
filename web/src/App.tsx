@@ -12,6 +12,7 @@ import { UpdatesDialog } from './updates.tsx';
 import { Logo, NewProjectGuide, ProjectSettings } from './project.tsx';
 import { Releases } from './releases.tsx';
 import { Economy } from './economy.tsx';
+import { Growth, Portfolio } from './growth.tsx';
 import { AppSettings } from './limits.tsx';
 import type { Director, Duty } from './office3d/director.ts';
 import { OFFICE_THEMES } from './office3d/themes.ts';
@@ -40,7 +41,7 @@ function useRoute() {
   // #/gudfadern and #/gudfadern/<conversation> belong to no team.
   if (route[0] === 'gudfadern')
     return { team: null, view: 'gudfadern', planId: null, cardId: null, agentId: null, consultantId: null, conversationId: route[1] ? Number(route[1]) : null } as const;
-  const view = route[1] === 'plans' ? 'plans' : route[1] === 'releases' ? 'releases' : route[1] === 'economy' ? 'economy' : route[1] === 'settings' ? 'settings' : 'office';
+  const view = route[1] === 'plans' ? 'plans' : route[1] === 'releases' ? 'releases' : route[1] === 'economy' ? 'economy' : route[1] === 'growth' ? 'growth' : route[1] === 'settings' ? 'settings' : 'office';
   const cardId =
     route[2] === 'card' ? Number(route[3]) : route[1] === 'board' && route[2] ? Number(route[2]) : null;
   const agentId = route[2] === 'agent' ? (route[3] ?? null) : null;
@@ -1172,6 +1173,7 @@ export function App() {
   const { board, loadEvents, loadConvEvents, watchDevLog } = useBoard();
   const route = useRoute();
   const { view } = route;
+  const [portfolioOpen, setPortfolioOpen] = useState(false);
   const team = board.teams.find((t) => t.id === route.team) ?? board.teams[0];
   const teamBoard: TeamBoard | null = useMemo(
     () =>
@@ -1302,6 +1304,20 @@ export function App() {
           {board.approvals.some((a) => a.conversationId) && <span className="count num">{board.approvals.filter((a) => a.conversationId).length}</span>}
         </a>
         {account?.kind !== 'foundry' && <UsageMeter usage={account ? (board.usage[account.id] ?? null) : null} account={board.accounts.length > 1 ? account : undefined} />}
+        <button
+          type="button"
+          className="icon-btn settings-link portfolio-link"
+          title="Portföljen"
+          aria-label="Portföljen"
+          aria-haspopup="dialog"
+          aria-expanded={portfolioOpen}
+          onClick={() => setPortfolioOpen((o) => !o)}
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M4 4v16h16" />
+            <path d="m7 15 4-4 3 3 5-6" />
+          </svg>
+        </button>
         <NotifyToggle />
         <ThemeToggle />
         <a className="icon-btn settings-link" href="#/installningar" title="Inställningar för appen" aria-label="Inställningar för appen" aria-current={view === 'app' ? 'page' : undefined}>
@@ -1331,6 +1347,11 @@ export function App() {
             {team.economy && (
               <a href={`#/${team.id}/economy`} aria-current={view === 'economy' ? 'page' : undefined}>
                 Ekonomi
+              </a>
+            )}
+            {team.growth && (
+              <a href={`#/${team.id}/growth`} aria-current={view === 'growth' ? 'page' : undefined}>
+                Tillväxt
               </a>
             )}
             <a href={`#/${team.id}/settings`} aria-current={view === 'settings' ? 'page' : undefined}>
@@ -1364,6 +1385,8 @@ export function App() {
           <ProjectSettings board={board} team={teamBoard.team} />
         ) : view === 'economy' ? (
           <Economy team={teamBoard.team} board={teamBoard} loadEvents={loadEvents} />
+        ) : view === 'growth' ? (
+          <Growth team={teamBoard.team} />
         ) : view === 'releases' ? (
           <Releases team={teamBoard.team.id} jobs={teamBoard.jobs} />
         ) : (
@@ -1371,6 +1394,7 @@ export function App() {
         )}
         </ViewBoundary>
       </main>
+      {portfolioOpen && <Portfolio teams={board.teams} onClose={() => setPortfolioOpen(false)} />}
       <UpdatesDialog />
     </div>
   );
