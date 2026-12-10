@@ -12,6 +12,7 @@ interface Funnel {
 }
 interface GrowthData {
   enabled: boolean;
+  startSteps: string;
   sources: { id: string; title: string }[];
   state: 'none' | 'fetching' | 'ok';
   refreshing: boolean;
@@ -432,7 +433,9 @@ function Cancels({ data }: { data: GrowthData }) {
 }
 
 const START_TITLE = 'Kom igång med tillväxt';
-const START_TEXT = `${START_TITLE}\n\nGör startanalysen enligt din roll: vad projektet har och saknar för att växa, och ett förslag på hur varje sak fixas.`;
+/** The steps go with the card: a team that got the role before them has an older copy of it. */
+const startText = (steps: string) =>
+  `${START_TITLE}\n\nGör startanalysen: vad projektet har och saknar för att växa, och ett förslag på hur varje sak fixas.${steps ? ` Följ stegen nedan, de gäller före din rolltext om de skiljer sig.\n\n${steps}` : ''}`;
 
 export interface GrowthBoard {
   roles: Role[];
@@ -442,7 +445,7 @@ export interface GrowthBoard {
 const growthRole = (roles: Role[]) => roles.find((r) => r.id === 'growth' || /tillväxt|growth/i.test(r.name));
 
 /** The first step: the growth agent reads the project and lists what is missing, with a fix for each. */
-function Start({ team, board, sources }: { team: Team; board: GrowthBoard; sources: number }) {
+function Start({ team, board, sources, steps }: { team: Team; board: GrowthBoard; sources: number; steps: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const role = growthRole(board.roles);
@@ -455,7 +458,7 @@ function Start({ team, board, sources }: { team: Team; board: GrowthBoard; sourc
     setBusy(true);
     setError(null);
     try {
-      const r = (await post('/api/tasks', { team: team.id, text: START_TEXT, agent: role.id })) as { subtask?: Subtask };
+      const r = (await post('/api/tasks', { team: team.id, text: startText(steps), agent: role.id })) as { subtask?: Subtask };
       if (r.subtask) open(r.subtask.id);
     } catch (err) {
       setError((err as Error).message);
@@ -543,7 +546,7 @@ export function Growth({ team, board }: { team: Team; board: GrowthBoard }) {
     return (
       <div className="growth">
         <Head eyebrow="Inga källor än." />
-        <Start team={team} board={board} sources={0} />
+        <Start team={team} board={board} sources={0} steps={data.startSteps} />
         <div className="empty-state">
           <p className="empty-title">Inga siffror än.</p>
           <p>Analysen föreslår en källa. Vill du lägga in den själv: en adress i appen under Infrastruktur som lämnar sammanräknade tal om planer, intäkt och tratt.</p>
@@ -559,7 +562,7 @@ export function Growth({ team, board }: { team: Team; board: GrowthBoard }) {
     return (
       <div className="growth">
         <Head eyebrow="Läser från källorna…" onRefresh={() => void refresh()} />
-        <Start team={team} board={board} sources={data.sources.length} />
+        <Start team={team} board={board} sources={data.sources.length} steps={data.startSteps} />
         <p className="empty">Hämtar de första siffrorna från {titles}…</p>
       </div>
     );
@@ -591,7 +594,7 @@ export function Growth({ team, board }: { team: Team; board: GrowthBoard }) {
           </a>
         </div>
       )}
-      <Start team={team} board={board} sources={data.sources.length} />
+      <Start team={team} board={board} sources={data.sources.length} steps={data.startSteps} />
       {data.plans.length > 0 && <PlanCard plans={data.plans} />}
       {data.mrr.length > 0 || data.plans.length > 0 ? (
         <>
