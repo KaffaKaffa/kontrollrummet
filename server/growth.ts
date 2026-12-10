@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TEAMS_DIR } from './config.ts';
+import { APP_ROOT, TEAMS_DIR } from './config.ts';
 import { listGrowthRuns, listGrowthSnapshots, saveGrowthSnapshot, setGrowthRun } from './db.ts';
+import { withOwner } from './owner.ts';
 import { addRoleFromTemplate } from './project.ts';
 import { getTeam, loadTeams, type InfraItem, type Team } from './roles.ts';
 import { readSecretAsync } from './secrets.ts';
@@ -55,6 +56,20 @@ export function setGrowthEnabled(teamId: string, enabled: boolean): { addedRole:
     }
   }
   return { addedRole };
+}
+
+/**
+ * The start analysis as the library has it today. A team that got the role earlier keeps its own copy,
+ * so the card carries the steps itself instead of pointing at a role text that may be older.
+ */
+export function startSteps(): string {
+  try {
+    const source = readFileSync(join(APP_ROOT, 'library', 'roles', 'growth.md'), 'utf8').replace(/\r\n/g, '\n');
+    const section = (title: string) => new RegExp(`^## ${title}\n([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, 'm').exec(source)?.[0].trim() ?? '';
+    return withOwner([section('Läs in dig först'), section('Kom igång')].filter(Boolean).join('\n\n'));
+  } catch {
+    return '';
+  }
 }
 
 const sources = (team: Team): InfraItem[] => team.infraItems.filter((i) => i.metrics && !i.suggested);
@@ -188,6 +203,8 @@ const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00
 
 export interface GrowthView {
   enabled: boolean;
+  /** The start analysis from the library, sent with the start card. */
+  startSteps: string;
   sources: { id: string; title: string }[];
   /** none: no source; fetching: a source but nothing read yet; ok: numbers to show. */
   state: 'none' | 'fetching' | 'ok';
@@ -212,7 +229,7 @@ export function growthView(teamId: string): GrowthView {
   const runs = listGrowthRuns(teamId);
   const snaps = listGrowthSnapshots(teamId).filter((s) => items.some((i) => i.id === s.source));
   const today = dayOf();
-  const base = { enabled: growthEnabled(teamId), sources: items.map((i) => ({ id: i.id, title: i.title })), refreshing: running.has(teamId), today };
+  const base = { enabled: growthEnabled(teamId), startSteps: startSteps(), sources: items.map((i) => ({ id: i.id, title: i.title })), refreshing: running.has(teamId), today };
   const empty = { since: null, historyDays: 0, readAt: null, errors: [], plans: [], mrr: [], funnel: { visits: null, signups: null, activated: null, newPaying: null }, trials: null, cancels: null };
   if (!items.length) return { ...base, state: 'none', ...empty };
   const errors = runs

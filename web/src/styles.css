@@ -5735,6 +5735,8 @@ button.link-chip {
 
 .growth .empty-state a.btn { margin-top: var(--space-16); }
 .growth .empty-state p + p { margin-top: var(--space-8); }
+.growth .empty-state + .empty-state, .growth .empty-state + .empty { margin-top: var(--space-16); }
+.growth-start-actions { display: flex; gap: var(--space-8); justify-content: center; margin-top: var(--space-16); }
 
 .plan-cards { display: none; }
 @media (max-width: 1023px) {

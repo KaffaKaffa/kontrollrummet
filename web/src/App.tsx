@@ -1386,7 +1386,7 @@ export function App() {
         ) : view === 'economy' ? (
           <Economy team={teamBoard.team} board={teamBoard} loadEvents={loadEvents} />
         ) : view === 'growth' ? (
-          <Growth team={teamBoard.team} />
+          <Growth team={teamBoard.team} board={teamBoard} />
         ) : view === 'releases' ? (
           <Releases team={teamBoard.team.id} jobs={teamBoard.jobs} />
         ) : (
