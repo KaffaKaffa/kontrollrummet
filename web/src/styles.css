@@ -1221,6 +1221,11 @@ main {
 
 .desk-who {
   min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.desk-top > :first-child {
+  flex: none;
 }
 
 .desk-title {
@@ -1262,6 +1267,7 @@ main {
 .desk-vibe {
   color: var(--color-fg-tertiary);
   font-size: var(--text-caption-size);
+  overflow-wrap: anywhere;
 }
 
 .desk-foot {
@@ -1270,6 +1276,17 @@ main {
   align-items: center;
   gap: var(--space-8);
   margin-top: auto;
+}
+
+.desk-foot > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.desk-foot .chip {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .desk-card {
