@@ -1308,6 +1308,40 @@ interface RoleChoice {
 }
 
 /**
+ * Before a repo: an idea reviewed first (library/idea-review.md). It runs as a
+ * conversation of its own, and a review that holds can become the project.
+ */
+function IdeaStart({ account }: { account: string }) {
+  const [text, setText] = useState('');
+  const starting = useAction();
+  const start = () =>
+    void starting.run(async () => {
+      const c = (await post('/api/conversations', { kind: 'idea', account })) as { id: number };
+      await post(`/api/conversations/${c.id}/messages`, { text: text.trim() });
+      location.hash = `#/gudfadern/${c.id}`;
+    });
+  return (
+    <Section
+      title="Bara en idé än?"
+      note="Idégranskaren testar idén innan något byggs: hur ont problemet gör, vad kunderna gör i dag, pristaket, om marknaden räcker och vilka fällor idén riskerar. Den säger döda, vrid eller bygg vidare, och föreslår det minsta testet före kod. Håller idén blir den ett projekt här."
+    >
+      <div className="form">
+        <label className="field">
+          <span>Idén med dina ord</span>
+          <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Vem har problemet, vad gör de i dag, och vad skulle bli bättre?" />
+        </label>
+        <div className="settings-add">
+          <button type="button" className="btn" disabled={!text.trim() || !account || starting.busy} onClick={start}>
+            {starting.busy ? 'Startar…' : 'Granska idén'}
+          </button>
+          {starting.error && <span className="composer-error">{starting.error}</span>}
+        </div>
+      </div>
+    </Section>
+  );
+}
+
+/**
  * The guide for a new project: where the repo is (here, to clone, or new on
  * GitHub or Azure DevOps), which account, which agents, skills and MCP
  * servers, a logo, and checks that it all works. Suggestions are filled in
@@ -1482,6 +1516,8 @@ export function NewProjectGuide({ board }: { board: Board }) {
           <h2>Lägg till ett repo</h2>
         </div>
       </header>
+
+      <IdeaStart account={account} />
 
       <Section title="1. Repot">
         <div className="segmented" role="tablist" aria-label="Var repot finns">

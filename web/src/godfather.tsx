@@ -363,13 +363,16 @@ export function Godfather({ board, openId, loadConvEvents }: { board: Board; ope
         <a className={`plan-item ${!open ? 'is-open' : ''}`} href="#/gudfadern">
           <span className="plan-item-title">+ Nytt samtal</span>
         </a>
+        <a className="plan-item" href="#/new">
+          <span className="plan-item-title">+ Granska en idé</span>
+        </a>
         <input className="gf-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Sök samtal" aria-label="Sök samtal" />
         {list.map((c) => (
           <a key={c.id} className={`plan-item ${open?.id === c.id ? 'is-open' : ''}`} href={`#/gudfadern/${c.id}`}>
             <span className="plan-item-title">{c.title}</span>
             <span className="gf-item-meta">
               {c.status === 'running' && <span className="pulse" aria-hidden="true" />}
-              {board.accounts.find((a) => a.id === c.account)?.name ?? c.account} · {c.cwd.split('/').filter(Boolean).at(-1)}
+              {board.accounts.find((a) => a.id === c.account)?.name ?? c.account} · {c.kind === 'idea' ? 'Idé' : c.cwd.split('/').filter(Boolean).at(-1)}
             </span>
           </a>
         ))}

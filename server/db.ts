@@ -499,6 +499,8 @@ export interface Conversation {
   effort: string;
   /** 'all': the account's own MCP servers and connectors. 'none': only the control room's. */
   mcp: 'none' | 'all';
+  /** 'idea': an idea reviewed before it becomes a project (library/idea-review.md). */
+  kind: 'chat' | 'idea';
   status: ConversationStatus;
   sessionId: string | null;
   contextTokens: number;
@@ -545,6 +547,11 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS conv_events_by_conversation ON conv_events(conversation_id, id);
 `);
 
+// What the conversation is: a plain one, or an idea being reviewed before it becomes a project.
+if (!(db.prepare('PRAGMA table_info(conversations)').all() as Row[]).some((c) => c.name === 'kind')) {
+  db.exec("ALTER TABLE conversations ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'");
+}
+
 const toConversation = (r: Row): Conversation => ({
   id: Number(r.id),
   title: String(r.title),
@@ -555,6 +562,7 @@ const toConversation = (r: Row): Conversation => ({
   model: String(r.model),
   effort: String(r.effort ?? ''),
   mcp: r.mcp === 'all' ? 'all' : 'none',
+  kind: r.kind === 'idea' ? 'idea' : 'chat',
   status: r.status as ConversationStatus,
   sessionId: (r.session_id as string | null) ?? null,
   contextTokens: Number(r.context_tokens ?? 0),
@@ -582,10 +590,10 @@ const CONV_COLUMNS = {
 
 export type ConversationPatch = Partial<Pick<Conversation, keyof typeof CONV_COLUMNS>>;
 
-export function createConversation(c: Pick<Conversation, 'title' | 'cwd' | 'account' | 'model' | 'effort' | 'mcp'> & Partial<Pick<Conversation, 'repo' | 'branch'>>): Conversation {
+export function createConversation(c: Pick<Conversation, 'title' | 'cwd' | 'account' | 'model' | 'effort' | 'mcp'> & Partial<Pick<Conversation, 'repo' | 'branch' | 'kind'>>): Conversation {
   const r = db
-    .prepare('INSERT INTO conversations (title, cwd, repo, branch, account, model, effort, mcp) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING *')
-    .get(c.title, c.cwd, c.repo ?? null, c.branch ?? null, c.account, c.model, c.effort, c.mcp) as Row;
+    .prepare('INSERT INTO conversations (title, cwd, repo, branch, account, model, effort, mcp, kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *')
+    .get(c.title, c.cwd, c.repo ?? null, c.branch ?? null, c.account, c.model, c.effort, c.mcp, c.kind ?? 'chat') as Row;
   return toConversation(r);
 }
 
