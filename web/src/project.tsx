@@ -1311,7 +1311,7 @@ interface RoleChoice {
  * Before a repo: an idea reviewed first (library/idea-review.md). It runs as a
  * conversation of its own, and a review that holds can become the project.
  */
-function IdeaStart({ account }: { account: string }) {
+function IdeaStart({ accounts, account, onAccount }: { accounts: Board['accounts']; account: string; onAccount: (id: string) => void }) {
   const [text, setText] = useState('');
   const starting = useAction();
   const start = () =>
@@ -1329,6 +1329,17 @@ function IdeaStart({ account }: { account: string }) {
         <label className="field">
           <span>Idén med dina ord</span>
           <textarea rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="Vem har problemet, vad gör de i dag, och vad skulle bli bättre?" />
+        </label>
+        <label className="field">
+          <span>Claude-konto</span>
+          <select value={account} onChange={(e) => onAccount(e.target.value)}>
+            {accounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+                {a.loggedIn ? '' : ' (inte inloggat)'}
+              </option>
+            ))}
+          </select>
         </label>
         <div className="settings-add">
           <button type="button" className="btn" disabled={!text.trim() || !account || starting.busy} onClick={start}>
@@ -1517,7 +1528,7 @@ export function NewProjectGuide({ board }: { board: Board }) {
         </div>
       </header>
 
-      <IdeaStart account={account} />
+      <IdeaStart accounts={board.accounts} account={account} onAccount={setAccount} />
 
       <Section title="1. Repot">
         <div className="segmented" role="tablist" aria-label="Var repot finns">

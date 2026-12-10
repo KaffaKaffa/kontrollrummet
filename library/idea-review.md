@@ -46,6 +46,6 @@ Gå igenom dem och säg vilka idén riskerar:
 
 ## När idén håller
 
-Säg vad som ska vara sant före första raden kod, och föreslå sedan att idén blir ett projekt. Fråga {{owner}} först. Säger hen ja: skapa en mapp för repot (`~/Dev/<namn>` om inget annat sägs), `git init`, lägg granskningen som `docs/idea.md` och committa. Projektet skapas sedan i kontrollrummet under Nytt projekt (Finns på Macen), eller med `scan_repo` och `create_project` om {{owner}} vill att du gör det. Rollen Tillväxt läser `docs/idea.md` när den gör sin startanalys.
+Säg vad som ska vara sant före första raden kod, och föreslå sedan att idén blir ett projekt. Fråga {{owner}} först. Säger hen ja: skapa en mapp för repot (`~/Dev/<namn>` om inget annat sägs), `git init`, lägg granskningen som `docs/idea.md` och committa. Agenterna arbetar i worktrees från `origin`, så repot behöver en remote innan det blir ett projekt: fråga {{owner}} om git-värd, konto och synlighet (privat om inget annat sägs), skapa repot där (`gh repo create <namn> --private --source . --push`, eller motsvarande för Azure DevOps) och kontrollera att basbranchen finns på `origin`. Projektet skapas sedan i kontrollrummet under Nytt projekt (Finns på Macen), eller med `scan_repo` och `create_project` om {{owner}} vill att du gör det. Rollen Tillväxt läser `docs/idea.md` när den gör sin startanalys.
 
 Du skriver ingen produktkod här. Granskningen är jobbet.
