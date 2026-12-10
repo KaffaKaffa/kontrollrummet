@@ -198,6 +198,10 @@ Inkorgen visar en rad per projekt med det som väntar under Tillväxt (antal utk
 
 Publicering direkt till plattformarna ingår inte. Automatiska inlägg och svar på Reddit, X och liknande bryter ofta mot deras regler och skadar förtroendet. Om det någon gång läggs till, ska det bara gälla projektets egna konton och egna inlägg (till exempel en schemalagd post via plattformens officiella API), aldrig svar i andras trådar.
 
+## Före projektet: idégranskning
+
+Under Nytt projekt finns "Bara en idé än?". Idén granskas i ett eget samtal (`kind: 'idea'`, mapp under `~/.control-room/ideas/<id>`) med prompten i `library/idea-review.md`: brief, fyra vinklar, bevis från recensioner och omvägar folk redan tar, måtten (hur ont det gör, möjlighetspoäng, värdet för kunden, om marknaden räcker, affärens storlek), antagandena, antagonisten och beslutet döda, vrid eller bygg vidare med det minsta testet före kod. Håller idén skapas repot med granskningen som `docs/idea.md`, och rollen Tillväxt läser den i sin startanalys.
+
 ## Mer för försäljningen
 
 - **Prissidan och uppgraderingen** granskas i rotationen, med Playwright fram till betalningen (utan att betala, och i testmiljön när den finns).

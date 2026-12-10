@@ -299,6 +299,7 @@ export interface Conversation {
   model: string;
   effort: string;
   mcp: 'none' | 'all';
+  kind: 'chat' | 'idea';
   status: ConversationStatus;
   sessionId: string | null;
   contextTokens: number;

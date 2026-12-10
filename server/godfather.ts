@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from './proc.ts';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -57,6 +57,18 @@ Du är Gudfadern: ${OWNERS} egen Claude i kontrollrummet, utan team och utan kor
 - Skriv på svenska, kort och utan utfyllnad. Sammanfatta inte vad du just gjort efter varje steg.
 - Det ett verktyg skriver ut läses om vid varje steg efter. Kapa utskrifter (\`| tail -40\`, \`--json\` med få fält) och läs bara de delar av filer du behöver.`;
 
+/**
+ * An idea conversation: the reviewer that tests an idea before it becomes a
+ * project. Read on every turn, so changes to the file apply at once.
+ */
+const ideaPrompt = () => {
+  try {
+    return readFileSync(join(APP_ROOT, 'library/idea-review.md'), 'utf8').replaceAll('{{owner}}', OWNER);
+  } catch {
+    return PROMPT;
+  }
+};
+
 interface Run {
   child: ChildProcessWithoutNullStreams;
   account: string;
@@ -105,6 +117,8 @@ export interface NewConversation {
   /** A worktree and branch of its own, when the folder is a git checkout. */
   worktree?: boolean;
   title?: string;
+  /** 'idea': reviews an idea in a folder of its own under the data folder; cwd and worktree are ignored. */
+  kind?: 'chat' | 'idea';
 }
 
 async function gitTop(dir: string): Promise<string | null> {
@@ -117,6 +131,7 @@ async function gitTop(dir: string): Promise<string | null> {
 }
 
 export async function newConversation(input: NewConversation): Promise<Conversation> {
+  if (input.kind === 'idea') return newIdea(input);
   const cwd = resolve(expandHome(input.cwd?.trim() || homedir()));
   if (!existsSync(cwd) || !statSync(cwd).isDirectory()) throw new Error(`mappen ${cwd} finns inte`);
   const account = getAccount(input.account).id;
@@ -140,6 +155,25 @@ export async function newConversation(input: NewConversation): Promise<Conversat
     conversation = updateConversation(conversation.id, { cwd: path, repo: top, branch });
     log(conversation.id, 'system', `Worktree ${path} på ${branch}.`);
   }
+  bus.emit({ type: 'conversation', conversation });
+  return conversation;
+}
+
+/** An idea gets a folder of its own for its notes and report, ~/.control-room/ideas/<id>. */
+function newIdea(input: NewConversation): Conversation {
+  const account = getAccount(input.account).id;
+  let conversation = createConversation({
+    title: input.title?.trim() || 'Ny idé',
+    cwd: homedir(),
+    account,
+    model: input.model?.trim() || 'opus',
+    effort: input.effort ?? 'high',
+    mcp: input.mcp === 'all' ? 'all' : 'none',
+    kind: 'idea',
+  });
+  const cwd = join(DATA_DIR, 'ideas', String(conversation.id));
+  mkdirSync(cwd, { recursive: true });
+  conversation = updateConversation(conversation.id, { cwd });
   bus.emit({ type: 'conversation', conversation });
   return conversation;
 }
@@ -169,7 +203,7 @@ export function sendMessage(id: number, text: string) {
     run.followUps.push(text);
     return;
   }
-  if (conversation.title === 'Nytt samtal') patch(id, { title: text.replace(/\s+/g, ' ').trim().slice(0, 60) });
+  if (conversation.title === 'Nytt samtal' || conversation.title === 'Ny idé') patch(id, { title: text.replace(/\s+/g, ' ').trim().slice(0, 60) });
   log(id, 'user', text);
   launch(id, text);
 }
@@ -203,7 +237,7 @@ function launch(id: number, message: string) {
         'control-room': { type: 'http', url: `http://127.0.0.1:${PORT}/mcp/godfather`, headers: { Authorization: `Bearer ${token}` }, timeout: CONTROL_ROOM_TOOL_MS },
       },
     }),
-    '--append-system-prompt', PROMPT,
+    '--append-system-prompt', conversation.kind === 'idea' ? ideaPrompt() : PROMPT,
     '--allowedTools', 'mcp__control-room',
     '--disallowedTools', ...NEVER,
   ];
