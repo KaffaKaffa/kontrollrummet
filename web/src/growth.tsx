@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
-import { post, type Team } from './api.ts';
+import { post, type Role, type Subtask, type Team } from './api.ts';
 import { Logo } from './project.tsx';
 import { Modal } from './settings.tsx';
 
@@ -431,7 +431,75 @@ function Cancels({ data }: { data: GrowthData }) {
   );
 }
 
-export function Growth({ team }: { team: Team }) {
+const START_TITLE = 'Kom igång med tillväxt';
+const START_TEXT = `${START_TITLE}\n\nGör startanalysen enligt din roll: vad projektet har och saknar för att växa, och ett förslag på hur varje sak fixas.`;
+
+export interface GrowthBoard {
+  roles: Role[];
+  subtasks: Subtask[];
+}
+
+const growthRole = (roles: Role[]) => roles.find((r) => r.id === 'growth' || /tillväxt|growth/i.test(r.name));
+
+/** The first step: the growth agent reads the project and lists what is missing, with a fix for each. */
+function Start({ team, board, sources }: { team: Team; board: GrowthBoard; sources: number }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const role = growthRole(board.roles);
+  const card = board.subtasks
+    .filter((s) => s.team === team.id && s.brief.startsWith(START_TITLE))
+    .sort((a, b) => b.id - a.id)[0];
+  const open = (id: number) => (location.hash = `#/${team.id}/office/card/${id}`);
+  const go = async () => {
+    if (!role) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const r = (await post('/api/tasks', { team: team.id, text: START_TEXT, agent: role.id })) as { subtask?: Subtask };
+      if (r.subtask) open(r.subtask.id);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (card?.status === 'done' && sources) return null;
+  const status = card
+    ? card.status === 'done'
+      ? 'Startanalysen är klar.'
+      : card.status === 'needs-you'
+        ? 'Startanalysen väntar på dig.'
+        : card.status === 'failed'
+          ? 'Startanalysen avbröts.'
+          : 'Startanalysen pågår.'
+    : null;
+  return (
+    <div className="empty-state">
+      <p className="empty-title">Kom igång</p>
+      <p>
+        {role
+          ? `${role.name} läser in sig på projektet, går igenom vägen en ny kund tar och gör en checklista över vad som finns och vad som saknas: positionering, betalningar, siffror till den här fliken, tratten, SEO, butikssidor, blogg och e-post. För varje sak som saknas kommer ett förslag på hur den fixas, och du godkänner innan något görs.`
+          : 'Projektet har ingen agent med rollen Tillväxt. Stäng av och slå på Tillväxt-fliken under projektets inställningar, så läggs rollen till.'}
+      </p>
+      {status && <p className="growth-note">{status}</p>}
+      <div className="growth-start-actions">
+        {card && (
+          <button type="button" className={`btn${card.status === 'failed' ? '' : ' btn-primary'}`} onClick={() => open(card.id)}>
+            Öppna kortet
+          </button>
+        )}
+        {role && (!card || card.status === 'failed' || card.status === 'done') && (
+          <button type="button" className={`btn${card && card.status !== 'failed' ? '' : ' btn-primary'}`} disabled={busy} onClick={() => void go()}>
+            {busy ? 'Startar…' : card ? 'Gör en ny analys' : 'Starta analysen'}
+          </button>
+        )}
+      </div>
+      {error && <p className="composer-error">{error}</p>}
+    </div>
+  );
+}
+
+export function Growth({ team, board }: { team: Team; board: GrowthBoard }) {
   const [data, setData] = useState<GrowthData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -475,11 +543,12 @@ export function Growth({ team }: { team: Team }) {
     return (
       <div className="growth">
         <Head eyebrow="Inga källor än." />
+        <Start team={team} board={board} sources={0} />
         <div className="empty-state">
           <p className="empty-title">Inga siffror än.</p>
-          <p>Lägg till en källa under Infrastruktur: en adress i appen som lämnar sammanräknade tal om planer, intäkt och tratt.</p>
+          <p>Analysen föreslår en källa. Vill du lägga in den själv: en adress i appen under Infrastruktur som lämnar sammanräknade tal om planer, intäkt och tratt.</p>
           <p className="growth-note">Trenden börjar den dag källan läggs in. Bara sammanräknade tal sparas.</p>
-          <a className="btn btn-primary" href={settings}>
+          <a className="btn" href={settings}>
             Öppna Infrastruktur
           </a>
         </div>
@@ -490,6 +559,7 @@ export function Growth({ team }: { team: Team }) {
     return (
       <div className="growth">
         <Head eyebrow="Läser från källorna…" onRefresh={() => void refresh()} />
+        <Start team={team} board={board} sources={data.sources.length} />
         <p className="empty">Hämtar de första siffrorna från {titles}…</p>
       </div>
     );
@@ -521,6 +591,7 @@ export function Growth({ team }: { team: Team }) {
           </a>
         </div>
       )}
+      <Start team={team} board={board} sources={data.sources.length} />
       {data.plans.length > 0 && <PlanCard plans={data.plans} />}
       {data.mrr.length > 0 || data.plans.length > 0 ? (
         <>
