@@ -230,14 +230,19 @@ const names = (list: string[]) => (list.length < 2 ? list.join('') : `${list.sli
  * do; once it is approved the owner hears it is ready, once.
  */
 function noteReview(s: Subtask, team: Team, raw: PrReview) {
-  const review: PrReview = { state: raw.state, who: raw.who.map((w) => personFor(team, w)) };
+  const review: PrReview = { state: raw.state, who: raw.who.map((w) => personFor(team, w)), ...(raw.draft ? { draft: true } : {}) };
   const before = s.review;
-  if (before && before.state === review.state && before.who.join() === review.who.join()) return;
+  if (before && before.state === review.state && before.who.join() === review.who.join() && Boolean(before.draft) === Boolean(review.draft)) return;
   bus.emit({ type: 'subtask', subtask: updateSubtask(s.id, { review }) });
   // Several cards can share a PR (the author's and a tester's): the first tells.
   const first = !listSubtasks().some((o) => o.id < s.id && o.status === 'pr-open' && o.prUrl === s.prUrl);
   if (!first) return;
   const pr = `PR #${s.prNumber}`;
+  // A draft is the author's, not ready for anyone: say so once, and nothing about approvals until it is.
+  if (review.draft) {
+    if (!before?.draft) bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} är ett utkast och mergas inte än.`) });
+    return;
+  }
   if (review.state === 'waiting') {
     bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} väntar på godkännande${review.who.length ? ` från ${names(review.who)}` : ''}.`) });
   } else if (review.state === 'approved' && before?.state && before.state !== 'approved' && before.state !== 'none') {

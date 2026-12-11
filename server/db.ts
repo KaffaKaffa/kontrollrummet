@@ -64,6 +64,8 @@ export interface PrReview {
   state: 'waiting' | 'changes' | 'approved' | 'none';
   /** Who it waits for, wants changes or approved: people's names where the project knows them. */
   who: string[];
+  /** Still a draft on GitHub or Azure DevOps: not meant to be merged yet. */
+  draft?: boolean;
 }
 
 export interface Ask {

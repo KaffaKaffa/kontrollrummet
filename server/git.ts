@@ -126,9 +126,13 @@ const github: GitProvider = {
   prUrl: /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g,
   prHow: 'Öppna en PR mot basbranchen med `gh pr create --draft`. Den görs klar med `gh pr ready <nummer>` först när testaren har godkänt den (testaren gör det när testet gått igenom utan fel). Ändrar PR:en inget som går att köra får den öppnas utan --draft.',
   async prState(prUrl, repo, account) {
-    const out = await exec('gh', ['pr', 'view', prUrl, '--json', 'state,mergeable,mergeStateStatus,reviewDecision,reviewRequests,latestReviews'], identityEnv(account), repo);
-    const pr = JSON.parse(out) as GhReviewFields & { state: string; mergeable: string };
-    return { state: pr.state === 'MERGED' ? 'MERGED' : pr.state === 'CLOSED' ? 'CLOSED' : 'OPEN', mergeable: pr.mergeable, review: ghReview(pr) };
+    const out = await exec('gh', ['pr', 'view', prUrl, '--json', 'state,isDraft,mergeable,mergeStateStatus,reviewDecision,reviewRequests,latestReviews'], identityEnv(account), repo);
+    const pr = JSON.parse(out) as GhReviewFields & { state: string; mergeable: string; isDraft: boolean };
+    return {
+      state: pr.state === 'MERGED' ? 'MERGED' : pr.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+      mergeable: pr.mergeable,
+      review: { ...ghReview(pr), ...(pr.isDraft ? { draft: true } : {}) },
+    };
   },
   async mergedPrs(repo, base, account) {
     const out = await exec('gh', ['pr', 'list', '--state', 'merged', '--base', base, '--limit', '20', '--json', 'number,title,url,mergedAt,files'], identityEnv(account), repo);
@@ -245,14 +249,14 @@ const azure: GitProvider = {
     const { org } = await azureRemote(repo);
     const out = await exec(
       'az',
-      ['repos', 'pr', 'show', '--id', id, '--org', `https://dev.azure.com/${org}`, '--query', '{status: status, merge: mergeStatus, reviewers: reviewers}', '-o', 'json'],
+      ['repos', 'pr', 'show', '--id', id, '--org', `https://dev.azure.com/${org}`, '--query', '{status: status, merge: mergeStatus, draft: isDraft, reviewers: reviewers}', '-o', 'json'],
       identityEnv(account),
       repo,
     );
-    const { status, merge, reviewers } = JSON.parse(out) as { status: string; merge: string; reviewers: AzReviewer[] | null };
+    const { status, merge, draft, reviewers } = JSON.parse(out) as { status: string; merge: string; draft?: boolean; reviewers: AzReviewer[] | null };
     // The owner (the agents' account) as reviewer of the PR is the owner's own click, not someone it waits for.
     const me = (await this.whoami(account))?.toLowerCase();
-    const review = azReview(reviewers, new Set(me ? [me] : []));
+    const review = { ...azReview(reviewers, new Set(me ? [me] : [])), ...(draft ? { draft: true } : {}) };
     return {
       state: status === 'completed' ? 'MERGED' : status === 'abandoned' ? 'CLOSED' : 'OPEN',
       mergeable: merge === 'conflicts' ? 'CONFLICTING' : merge === 'succeeded' ? 'MERGEABLE' : 'UNKNOWN',

@@ -203,7 +203,7 @@ export interface Subtask {
   /** On needs-you: the question, one-click choices, and what the agent needs to test on its own. */
   ask: { question: string; options?: string[]; unblock?: string; login?: { what: string; fix?: string; url?: string }; retry?: string; lead?: number } | null;
   /** Where its open PR stands with the reviewers (server/watch.ts). */
-  review: { state: 'waiting' | 'changes' | 'approved' | 'none'; who: string[] } | null;
+  review: { state: 'waiting' | 'changes' | 'approved' | 'none'; who: string[]; draft?: boolean } | null;
   costUsd: number;
   contextTokens: number;
   /** AI credits spent on Copilot consultants for this card. */
@@ -654,10 +654,17 @@ export interface OwnPr {
 }
 
 /** An open PR that waits for someone else: approval not in, or changes asked for. Nothing to merge yet. */
-export const awaitsReview = (s: Pick<Subtask, 'status' | 'review'>) => s.status === 'pr-open' && (s.review?.state === 'waiting' || s.review?.state === 'changes');
+export const awaitsReview = (s: Pick<Subtask, 'status' | 'review'>) => s.status === 'pr-open' && !s.review?.draft && (s.review?.state === 'waiting' || s.review?.state === 'changes');
+
+/** An open PR still marked as a draft: not to be merged yet. */
+export const isDraftPr = (s: Pick<Subtask, 'status' | 'review'>) => s.status === 'pr-open' && Boolean(s.review?.draft);
+
+/** Nothing for the owner to merge yet: a draft, or waiting for someone else's review. */
+export const notMergeable = (s: Pick<Subtask, 'status' | 'review'>) => awaitsReview(s) || isDraftPr(s);
 
 /** "Väntar på Kim", "Kim vill ha ändringar"; short: "Väntar på Kim Svensson +4". */
 export function reviewText(s: Pick<Subtask, 'review'>, { short = false } = {}): string {
+  if (s.review?.draft) return 'Utkast';
   const who = s.review?.who ?? [];
   const list = short && who.length > 1 ? `${who[0]} +${who.length - 1}` : who.length < 2 ? who.join('') : `${who.slice(0, -1).join(', ')} och ${who.at(-1)}`;
   if (s.review?.state === 'changes') return `${list || 'Granskaren'} vill ha ändringar`;
