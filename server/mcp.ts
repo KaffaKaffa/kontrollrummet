@@ -481,7 +481,7 @@ const TOOLS: Tool[] = [
     name: 'report',
     kinds: 'all',
     description:
-      `Säg hur ditt kort slutar, precis innan du avslutar turen. status: "pr-open" (PR öppen, ange pr_url), "done" (klart utan PR), "needs-you" (du behöver ${OWNER}), "failed" (går inte), eller "watching" (du har kort ute, t.ex. en designfråga hos designern, och väntar på dem; du väcks när de är klara). Vid needs-you: question = frågan i en eller två meningar; options = 2–4 korta alternativ när det finns några att välja mellan (${OWNER} klickar ett eller skriver eget); unblock = om det gäller ett test du inte kunde göra: exakt vad du behöver för att göra det själv (en inloggning, en enhet, en fil, en miljö); login = när du stoppar för att något är utloggat eller en inloggning gått ut (gh, az, en MCP-server, App Store Connect, en webbsida): vad som är utloggat, så får ${OWNER} en knapp som loggar in igen.`,
+      `Säg hur ditt kort slutar, precis innan du avslutar turen. status: "pr-open" (PR öppen, ange pr_url), "done" (klart utan PR), "needs-you" (bara när du behöver ett beslut eller något av ${OWNER} som du inte kan ordna själv; inte för att berätta att du är klar eller väntar), "failed" (går inte), eller "watching" (du har kort ute, t.ex. en designfråga hos designern, och väntar på dem; du väcks när de är klara). Vid needs-you: question = frågan i en eller två meningar; options = 2–4 korta alternativ när det finns några att välja mellan (${OWNER} klickar ett eller skriver eget); unblock = om det gäller ett test du inte kunde göra: exakt vad du behöver för att göra det själv (en inloggning, en enhet, en fil, en miljö); login = när du stoppar för att något är utloggat eller en inloggning gått ut (gh, az, en MCP-server, App Store Connect, en webbsida): vad som är utloggat, så får ${OWNER} en knapp som loggar in igen.`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -530,6 +530,8 @@ const TOOLS: Tool[] = [
         throw new Error(`du har inga öppna kort att bevaka: rapportera done om arbetet är klart, eller needs-you om något väntar på ${OWNER}`);
       // A lead's plan: every step an agent is to do has a card, or nobody ever does it.
       const plan = ctx.role.kind === 'lead' && a.status === 'watching' && !standing ? checkPlan(a.plan, ctx) : '';
+      if (a.status === 'needs-you' && !String(a.question ?? '').trim() && !a.login && !String(a.unblock ?? '').trim())
+        throw new Error(`needs-you kräver question: vad ska ${OWNER} besluta eller göra? Behövs inget av ${OWNER}: gör klart och rapportera done, eller vänta in det du väntar på i samma tur`);
       const options = Array.isArray(a.options) ? a.options.map(String).map((o: string) => o.trim()).filter(Boolean).slice(0, 4) : [];
       const ask: Ask | undefined =
         a.status === 'needs-you'

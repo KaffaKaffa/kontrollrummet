@@ -356,6 +356,10 @@ function allowAndRerun(subtaskId: number, tool: string, what: string) {
 /** Claude Code's own login is gone: the agent never got to start. */
 const CLAUDE_LOGGED_OUT = /failed to authenticate|oauth (session|token) (has )?expired|not logged in|please run \/login|invalid api key|chainedtokencredential|azureadtokenprovider|defaultazurecredential/i;
 
+/** Sent when a turn ends without report: one more turn to say how the card ends. */
+const NO_REPORT =
+  `Du avslutade turen utan att anropa report. Väntar du på något (en bakgrundskörning, en sparning, en deploy): vänta in det nu i samma tur, t.ex. med Monitor, och gör klart. Är du klar: report done (eller pr-open). Bara om du verkligen behöver ett beslut eller något av ${OWNER} som du inte kan ordna själv: report needs-you med en konkret fråga.`;
+
 function finish(subtaskId: number, run: Run, code: number | null, stderr = '') {
   runs.delete(subtaskId);
   revokeToken(run.token);
@@ -414,9 +418,16 @@ function finish(subtaskId: number, run: Run, code: number | null, stderr = '') {
   } else if (code !== 0) {
     patch(subtaskId, { status: 'failed', summary: run.lastText || null });
     log(subtaskId, 'status', `Agenten avslutades med kod ${code}.`);
+  } else if (subtask.prUrl) {
+    patch(subtaskId, { status: 'pr-open', summary: run.lastText || null });
+  } else if (run.message !== NO_REPORT) {
+    // Ended the turn without saying how the card ends: often it is waiting on something
+    // in the background, or it is done. Ask once rather than put it on the owner.
+    log(subtaskId, 'system', 'Turen slutade utan report. Agenten får säga hur kortet slutar.');
+    void startAgent(subtaskId, NO_REPORT, { logged: true });
   } else {
-    // Finished a turn without a PR: it is asking, or it is done and says so.
-    patch(subtaskId, { status: subtask.prUrl ? 'pr-open' : 'needs-you', summary: run.lastText || null });
+    // Asked and still no report: the owner has to look.
+    patch(subtaskId, { status: 'needs-you', summary: run.lastText || null });
   }
 }
 
