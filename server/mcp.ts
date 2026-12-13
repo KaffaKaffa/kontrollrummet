@@ -530,7 +530,7 @@ const TOOLS: Tool[] = [
         throw new Error(`du har inga öppna kort att bevaka: rapportera done om arbetet är klart, eller needs-you om något väntar på ${OWNER}`);
       // A lead's plan: every step an agent is to do has a card, or nobody ever does it.
       const plan = ctx.role.kind === 'lead' && a.status === 'watching' && !standing ? checkPlan(a.plan, ctx) : '';
-      if (a.status === 'needs-you' && !String(a.question ?? '').trim() && !a.login && !String(a.unblock ?? '').trim())
+      if (a.status === 'needs-you' && !String(a.question ?? '').trim() && !loginOf(a.login) && !String(a.unblock ?? '').trim())
         throw new Error(`needs-you kräver question: vad ska ${OWNER} besluta eller göra? Behövs inget av ${OWNER}: gör klart och rapportera done, eller vänta in det du väntar på i samma tur`);
       const options = Array.isArray(a.options) ? a.options.map(String).map((o: string) => o.trim()).filter(Boolean).slice(0, 4) : [];
       const ask: Ask | undefined =

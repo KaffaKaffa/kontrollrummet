@@ -79,6 +79,8 @@ interface Run {
   account: string;
   /** What this turn was given: sent again once a lost login is back. */
   message: string;
+  /** This turn is the reminder sent after a turn ended without report. */
+  nudged: boolean;
   /** The error the turn ended on, from Claude's result. */
   error: string;
   /** Tool calls of this turn by id, to know what a denial was for. */
@@ -363,71 +365,84 @@ const NO_REPORT =
 function finish(subtaskId: number, run: Run, code: number | null, stderr = '') {
   runs.delete(subtaskId);
   revokeToken(run.token);
-  releaseLocks(subtaskId);
-  const report = takeReport(subtaskId);
-  const subtask = getSubtask(subtaskId);
-  if (!subtask) return;
-  if (run.followUps.length > 0 && !run.stopped) {
-    // the owner wrote while the agent worked: that is the next turn.
-    const next = run.followUps.join('\n\n');
-    void startAgent(subtaskId, next, { logged: true });
-    return;
-  }
-  // Marked done by hand while it ran: that is the answer, not the stop.
-  if (subtask.status === 'done') return;
-  const prs = [...run.lastText.matchAll(PR_URL)];
-  const pr = prs.at(-1);
-  // Out of quota is not a failure: queue it again and let it resume after the reset.
-  const limitText = /you've hit your [\w-]+ limit/i.test(run.lastText);
-  if (!run.stopped && (run.limitedUntil || (limitText && !report))) {
-    const until = run.limitedUntil ?? Date.now() + 30 * 60_000;
-    pauseUntil(run.account, until + 60_000);
-    patch(subtaskId, { status: 'quota' });
-    const at = new Date(until).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
-    log(subtaskId, 'status', `Kvoten tog slut. Kortet fortsätter av sig självt efter ${at}, när den återställs.`);
-    onPaused();
-    return;
-  }
-  if (!run.stopped && !report && CLAUDE_LOGGED_OUT.test(`${run.error}\n${stderr}`)) {
-    const account = getAccount(run.account);
-    const what = accountLabel(account);
-    const question = isFoundry(account)
-      ? `${what} kom inte in (${account.foundry!.auth === 'key' ? 'nyckeln saknas eller stämmer inte' : 'inte inloggad i Azure'}), så agenten kom aldrig igång. Åtgärda det och tryck sedan Fortsätt.`
-      : `${what} är utloggat, så agenten kom aldrig igång. Logga in och tryck sedan Fortsätt.`;
-    patch(subtaskId, {
-      status: 'needs-you',
-      summary: question,
-      ask: { question, login: { what, fix: isFoundry(account) ? 'login-foundry' : 'login-claude' }, retry: run.message },
-    });
-    log(subtaskId, 'status', `Utloggat: ${what}.`);
-    return;
-  }
-  if (run.stopped) {
-    patch(subtaskId, { status: 'needs-you', ask: { question: 'Stoppad. Skriv till agenten för att fortsätta.' } });
-    log(subtaskId, 'status', 'Stoppad. Skriv till agenten för att fortsätta.');
-  } else if (report) {
-    const prUrl = report.prUrl ?? pr?.[0] ?? subtask.prUrl;
-    const prNumber = prUrl ? prNumberOf(prUrl) : null;
-    // A PR that is reported "done" is not done until it is merged.
-    const status = report.status === 'done' && prUrl && !subtask.prUrl ? 'pr-open' : report.status;
-    patch(subtaskId, { status, summary: report.summary, note: report.summary, prUrl: prUrl ?? null, prNumber, ask: status === 'needs-you' ? (report.ask ?? null) : null });
-    log(subtaskId, 'status', `${STATUS_WORD[status]}: ${report.summary}`);
-  } else if (pr) {
-    patch(subtaskId, { status: 'pr-open', prUrl: pr[0], prNumber: prNumberOf(pr[0]), summary: run.lastText });
-    log(subtaskId, 'status', `PR #${prNumberOf(pr[0])} öppen.`);
-  } else if (code !== 0) {
-    patch(subtaskId, { status: 'failed', summary: run.lastText || null });
-    log(subtaskId, 'status', `Agenten avslutades med kod ${code}.`);
-  } else if (subtask.prUrl) {
-    patch(subtaskId, { status: 'pr-open', summary: run.lastText || null });
-  } else if (run.message !== NO_REPORT) {
-    // Ended the turn without saying how the card ends: often it is waiting on something
-    // in the background, or it is done. Ask once rather than put it on the owner.
-    log(subtaskId, 'system', 'Turen slutade utan report. Agenten får säga hur kortet slutar.');
-    void startAgent(subtaskId, NO_REPORT, { logged: true });
-  } else {
-    // Asked and still no report: the owner has to look.
-    patch(subtaskId, { status: 'needs-you', summary: run.lastText || null });
+  let keepLocks = false;
+  try {
+    const report = takeReport(subtaskId);
+    const subtask = getSubtask(subtaskId);
+    if (!subtask) return;
+    if (run.followUps.length > 0 && !run.stopped) {
+      // the owner wrote while the agent worked: that is the next turn.
+      const next = run.followUps.join('\n\n');
+      void startAgent(subtaskId, next, { logged: true });
+      return;
+    }
+    // Marked done by hand while it ran: that is the answer, not the stop.
+    if (subtask.status === 'done') return;
+    const prs = [...run.lastText.matchAll(PR_URL)];
+    const pr = prs.at(-1);
+    // Out of quota is not a failure: queue it again and let it resume after the reset.
+    const limitText = /you've hit your [\w-]+ limit/i.test(run.lastText);
+    if (!run.stopped && (run.limitedUntil || (limitText && !report))) {
+      const until = run.limitedUntil ?? Date.now() + 30 * 60_000;
+      pauseUntil(run.account, until + 60_000);
+      patch(subtaskId, { status: 'quota' });
+      const at = new Date(until).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit' });
+      log(subtaskId, 'status', `Kvoten tog slut. Kortet fortsätter av sig självt efter ${at}, när den återställs.`);
+      onPaused();
+      return;
+    }
+    if (!run.stopped && !report && CLAUDE_LOGGED_OUT.test(`${run.error}\n${stderr}`)) {
+      const account = getAccount(run.account);
+      const what = accountLabel(account);
+      const question = isFoundry(account)
+        ? `${what} kom inte in (${account.foundry!.auth === 'key' ? 'nyckeln saknas eller stämmer inte' : 'inte inloggad i Azure'}), så agenten kom aldrig igång. Åtgärda det och tryck sedan Fortsätt.`
+        : `${what} är utloggat, så agenten kom aldrig igång. Logga in och tryck sedan Fortsätt.`;
+      patch(subtaskId, {
+        status: 'needs-you',
+        summary: question,
+        ask: { question, login: { what, fix: isFoundry(account) ? 'login-foundry' : 'login-claude' }, retry: run.message },
+      });
+      log(subtaskId, 'status', `Utloggat: ${what}.`);
+      return;
+    }
+    if (run.stopped) {
+      patch(subtaskId, { status: 'needs-you', ask: { question: 'Stoppad. Skriv till agenten för att fortsätta.' } });
+      log(subtaskId, 'status', 'Stoppad. Skriv till agenten för att fortsätta.');
+    } else if (report) {
+      const prUrl = report.prUrl ?? pr?.[0] ?? subtask.prUrl;
+      const prNumber = prUrl ? prNumberOf(prUrl) : null;
+      // A PR that is reported "done" is not done until it is merged.
+      const status = report.status === 'done' && prUrl && !subtask.prUrl ? 'pr-open' : report.status;
+      patch(subtaskId, { status, summary: report.summary, note: report.summary, prUrl: prUrl ?? null, prNumber, ask: status === 'needs-you' ? (report.ask ?? null) : null });
+      log(subtaskId, 'status', `${STATUS_WORD[status]}: ${report.summary}`);
+    } else if (pr) {
+      patch(subtaskId, { status: 'pr-open', prUrl: pr[0], prNumber: prNumberOf(pr[0]), summary: run.lastText });
+      log(subtaskId, 'status', `PR #${prNumberOf(pr[0])} öppen.`);
+    } else if (code !== 0) {
+      patch(subtaskId, { status: 'failed', summary: run.lastText || null });
+      log(subtaskId, 'status', `Agenten avslutades med kod ${code}.`);
+    } else if (subtask.prUrl) {
+      patch(subtaskId, { status: 'pr-open', summary: run.lastText || null });
+    } else if (!run.nudged) {
+      // Ended the turn without saying how the card ends: often it is waiting on something
+      // in the background, or it is done. Ask once rather than put it on the owner, and keep
+      // what the card holds (locks, a woken VM) so whatever it waits on keeps running.
+      log(subtaskId, 'system', 'Turen slutade utan report. Agenten får säga hur kortet slutar.');
+      keepLocks = true;
+      void startAgent(subtaskId, NO_REPORT, { logged: true })
+        .catch(() => undefined)
+        .then(() => {
+          if (runs.has(subtaskId)) return;
+          // The reminder never got going: let go and put the card on the owner after all.
+          releaseLocks(subtaskId);
+          if (getSubtask(subtaskId)?.status === 'running') patch(subtaskId, { status: 'needs-you', summary: run.lastText || null });
+        });
+    } else {
+      // Asked and still no report: the owner has to look.
+      patch(subtaskId, { status: 'needs-you', summary: run.lastText || null });
+    }
+  } finally {
+    if (!keepLocks) releaseLocks(subtaskId);
   }
 }
 
@@ -609,6 +624,7 @@ async function launch(
     context: subtask.contextTokens,
     account: team.account,
     message: first,
+    nudged: message === NO_REPORT,
     error: '',
     calls: new Map(),
     reaped: false,
