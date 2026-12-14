@@ -18,6 +18,27 @@ export interface PrState {
   mergeable: string;
   /** Where it stands with its reviewers, by account (login or e-mail). */
   review: PrReview;
+  /** Review threads nobody has resolved; undefined when the host did not answer. */
+  threads?: number;
+  /** CI and other checks that gate the merge; undefined when the host did not answer. */
+  checks?: PrCheck[];
+}
+
+export interface PrCheck {
+  name: string;
+  state: 'passing' | 'failing' | 'pending';
+}
+
+type GhCheck = { __typename?: string; name?: string; context?: string; status?: string; conclusion?: string; state?: string };
+
+/** A GitHub check run or commit status, as passing, failing or still going. */
+function ghCheck(c: GhCheck): PrCheck {
+  const name = c.name || c.context || 'check';
+  const done = (c.conclusion ?? '').toUpperCase();
+  const st = (c.state ?? '').toUpperCase();
+  if (['FAILURE', 'TIMED_OUT', 'CANCELLED', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR'].includes(done) || st === 'FAILURE' || st === 'ERROR') return { name, state: 'failing' };
+  if ((c.status && c.status.toUpperCase() !== 'COMPLETED') || st === 'PENDING' || st === 'EXPECTED') return { name, state: 'pending' };
+  return { name, state: 'passing' };
 }
 
 /** An open PR waiting for the owner's review. */
@@ -126,12 +147,25 @@ const github: GitProvider = {
   prUrl: /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)/g,
   prHow: 'Öppna en PR mot basbranchen med `gh pr create --draft`. Den görs klar med `gh pr ready <nummer>` först när testaren har godkänt den (testaren gör det när testet gått igenom utan fel). Ändrar PR:en inget som går att köra får den öppnas utan --draft.',
   async prState(prUrl, repo, account) {
-    const out = await exec('gh', ['pr', 'view', prUrl, '--json', 'state,isDraft,mergeable,mergeStateStatus,reviewDecision,reviewRequests,latestReviews'], identityEnv(account), repo);
-    const pr = JSON.parse(out) as GhReviewFields & { state: string; mergeable: string; isDraft: boolean };
+    const env = identityEnv(account);
+    const out = await exec('gh', ['pr', 'view', prUrl, '--json', 'state,isDraft,mergeable,mergeStateStatus,reviewDecision,reviewRequests,latestReviews,statusCheckRollup'], env, repo);
+    const pr = JSON.parse(out) as GhReviewFields & { state: string; mergeable: string; isDraft: boolean; statusCheckRollup?: GhCheck[] | null };
+    const state = pr.state === 'MERGED' ? 'MERGED' : pr.state === 'CLOSED' ? 'CLOSED' : 'OPEN';
+    // Unresolved threads are only in GraphQL; a PR that is no longer open does not need them.
+    let threads: number | undefined;
+    const m = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(prUrl);
+    if (m && state === 'OPEN') {
+      const query = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved}}}}}';
+      threads = await exec('gh', ['api', 'graphql', '-f', `query=${query}`, '-F', `o=${m[1]}`, '-F', `r=${m[2]}`, '-F', `n=${m[3]}`], env, repo)
+        .then((raw) => (JSON.parse(raw) as { data: { repository: { pullRequest: { reviewThreads: { nodes: { isResolved: boolean }[] } } } } }).data.repository.pullRequest.reviewThreads.nodes.filter((t) => !t.isResolved).length)
+        .catch(() => undefined);
+    }
     return {
-      state: pr.state === 'MERGED' ? 'MERGED' : pr.state === 'CLOSED' ? 'CLOSED' : 'OPEN',
+      state,
       mergeable: pr.mergeable,
       review: { ...ghReview(pr), ...(pr.isDraft ? { draft: true } : {}) },
+      threads,
+      checks: (pr.statusCheckRollup ?? []).map(ghCheck),
     };
   },
   async mergedPrs(repo, base, account) {
@@ -257,10 +291,45 @@ const azure: GitProvider = {
     // The owner (the agents' account) as reviewer of the PR is the owner's own click, not someone it waits for.
     const me = (await this.whoami(account))?.toLowerCase();
     const review = { ...azReview(reviewers, new Set(me ? [me] : [])), ...(draft ? { draft: true } : {}) };
+    const state = status === 'completed' ? 'MERGED' : status === 'abandoned' ? 'CLOSED' : 'OPEN';
+    let threads: number | undefined;
+    let checks: PrCheck[] | undefined;
+    if (state === 'OPEN') {
+      const env = identityEnv(account);
+      const { project, repo: name } = await azureRemote(repo);
+      [threads, checks] = await Promise.all([
+        exec(
+          'az',
+          ['devops', 'invoke', '--area', 'git', '--resource', 'pullRequestThreads', '--org', `https://dev.azure.com/${org}`, '--route-parameters', `project=${project}`, `repositoryId=${name}`, `pullRequestId=${id}`, '--api-version', '7.1', '-o', 'json'],
+          env,
+          repo,
+        )
+          .then((raw) =>
+            (JSON.parse(raw) as { value: { isDeleted?: boolean; status?: string; comments: { commentType?: string; isDeleted?: boolean }[] }[] }).value.filter(
+              // Open threads people wrote in; votes, pushes and policy runs are system threads.
+              (t) => !t.isDeleted && (t.status === 'active' || t.status === 'pending') && t.comments.some((c) => !c.isDeleted && c.commentType !== 'system'),
+            ).length,
+          )
+          .catch(() => undefined),
+        exec('az', ['repos', 'pr', 'policy', 'list', '--id', id, '--org', `https://dev.azure.com/${org}`, '-o', 'json'], env, repo)
+          .then((raw) =>
+            (JSON.parse(raw) as { status: string; configuration: { type: { displayName: string }; settings?: { displayName?: string; statusName?: string } } }[])
+              // Builds and status checks; reviewer and comment policies are the review and the threads above.
+              .filter((p) => ['Build', 'Status'].includes(p.configuration.type.displayName) && p.status !== 'notApplicable')
+              .map((p): PrCheck => ({
+                name: p.configuration.settings?.displayName || p.configuration.settings?.statusName || p.configuration.type.displayName,
+                state: p.status === 'approved' ? 'passing' : p.status === 'rejected' || p.status === 'broken' ? 'failing' : 'pending',
+              })),
+          )
+          .catch(() => undefined),
+      ]);
+    }
     return {
-      state: status === 'completed' ? 'MERGED' : status === 'abandoned' ? 'CLOSED' : 'OPEN',
+      state,
       mergeable: merge === 'conflicts' ? 'CONFLICTING' : merge === 'succeeded' ? 'MERGEABLE' : 'UNKNOWN',
       review,
+      threads,
+      checks,
     };
   },
   async mergedPrs(repo, base, account) {
