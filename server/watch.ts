@@ -249,12 +249,17 @@ function noteReview(s: Subtask, team: Team, raw: PrReview) {
   const pr = `PR #${s.prNumber}`;
   // A draft is the author's, not ready for anyone: say so once, and nothing about approvals until it is.
   if (review.draft) {
-    if (!before?.draft) bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} är ett utkast och mergas inte än.`) });
+    if (!before?.draft) {
+      bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} är ett utkast och mergas inte än.`) });
+      // Back to draft after an approval: the "kan mergas" notice no longer holds.
+      closeNoticesWhere((urls, n) => urls.length === 1 && urls[0] === s.prUrl && /kan mergas/.test(n.text));
+    }
     return;
   }
   if (review.state === 'waiting') {
     bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} väntar på godkännande${review.who.length ? ` från ${names(review.who)}` : ''}.`) });
-  } else if (review.state === 'approved' && before?.state && before.state !== 'approved' && before.state !== 'none') {
+  } else if (review.state === 'approved' && before?.state && (before.draft || (before.state !== 'approved' && before.state !== 'none'))) {
+    // Also when a PR approved as a draft is marked ready: that is when it can be merged.
     bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} är godkänd${review.who.length ? ` av ${names(review.who)}` : ''}. Redo att merga.`) });
     const notice = addNotice(team.id, s.id, `${pr} är godkänd${review.who.length ? ` av ${names(review.who)}` : ''} och kan mergas: ${s.prUrl}`);
     bus.emit({ type: 'notice', notice });
@@ -273,11 +278,12 @@ async function checkPrs() {
   try {
     const asked = new Set<string>();
     for (const s of listSubtasks()) {
-      if (s.status !== 'pr-open' || !s.prUrl) continue;
+      if (!s.prUrl || s.status === 'done' || s.status === 'failed') continue;
       // Several cards can share a PR: once per round is enough to read it, but each idle card is settled.
+      // A card whose agent is at work on its PR is 'running', not 'pr-open': its PR is still read.
       if (isRunning(s.id)) {
         if (!asked.has(s.prUrl)) await readPr(s).catch(() => undefined);
-      } else {
+      } else if (s.status === 'pr-open') {
         // gh offline or rate limited: try again next round.
         await settlePr(s).catch(() => undefined);
       }

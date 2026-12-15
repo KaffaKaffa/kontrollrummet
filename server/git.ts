@@ -155,9 +155,10 @@ const github: GitProvider = {
     let threads: number | undefined;
     const m = /github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/.exec(prUrl);
     if (m && state === 'OPEN') {
-      const query = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved}}}}}';
-      threads = await exec('gh', ['api', 'graphql', '-f', `query=${query}`, '-F', `o=${m[1]}`, '-F', `r=${m[2]}`, '-F', `n=${m[3]}`], env, repo)
-        .then((raw) => (JSON.parse(raw) as { data: { repository: { pullRequest: { reviewThreads: { nodes: { isResolved: boolean }[] } } } } }).data.repository.pullRequest.reviewThreads.nodes.filter((t) => !t.isResolved).length)
+      // Paged: a long review can have more threads than one page holds.
+      const query = 'query($o:String!,$r:String!,$n:Int!,$endCursor:String){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100,after:$endCursor){nodes{isResolved} pageInfo{hasNextPage endCursor}}}}}';
+      threads = await exec('gh', ['api', 'graphql', '--paginate', '-f', `query=${query}`, '-F', `o=${m[1]}`, '-F', `r=${m[2]}`, '-F', `n=${m[3]}`, '--jq', '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | 1'], env, repo)
+        .then((raw) => raw.split('\n').filter(Boolean).length)
         .catch(() => undefined);
     }
     return {

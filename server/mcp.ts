@@ -682,10 +682,12 @@ const TOOLS: Tool[] = [
       'Teamets board: alla kort som inte är klara, plus de senast klara. Varje öppen PR har sitt PR-läge från GitHub eller Azure DevOps (utkast, konflikter, granskning, olösta trådar, CI) och när det kollades. Använd det för att se läget innan du planerar, följer upp eller uttalar dig om en PR.',
     inputSchema: { type: 'object', properties: { include_done: { type: 'boolean' } } },
     run: async (a, ctx) => {
-      const cards = listSubtasks().filter((s) => s.team === ctx.team.id && (a.include_done || s.status !== 'done'));
+      const mine = () => listSubtasks().filter((s) => s.team === ctx.team.id);
       // The watcher reads every open PR each minute; only one it has missed is asked again here.
-      const open = [...new Set(cards.filter((s) => s.prUrl && s.status !== 'done' && s.status !== 'failed').map((s) => s.prUrl!))];
+      const open = [...new Set(mine().filter((s) => s.prUrl && s.status !== 'done' && s.status !== 'failed').map((s) => s.prUrl!))];
       await Promise.all(open.map((url) => freshPr(url, 3 * 60_000)));
+      // Read after the refresh: settling a PR can have moved its card to done.
+      const cards = mine().filter((s) => a.include_done || s.status !== 'done');
       const tasks = new Map(listTasks().map((t) => [t.id, t]));
       if (!cards.length) return 'Boarden är tom.';
       const byTask = new Map<number, Subtask[]>();
@@ -701,8 +703,12 @@ const TOOLS: Tool[] = [
     description: 'Läs ett kort i teamet: brief, status, PR och senaste rapport. Har kortet en öppen PR hämtas dess läge från GitHub eller Azure DevOps just då.',
     inputSchema: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] },
     run: async (a, ctx) => {
-      const s = sameTeamCard(a.id, ctx);
-      if (s.prUrl && s.status !== 'done' && s.status !== 'failed') await freshPr(s.prUrl);
+      let s = sameTeamCard(a.id, ctx);
+      if (s.prUrl && s.status !== 'done' && s.status !== 'failed') {
+        await freshPr(s.prUrl);
+        // Settling the PR can have changed the card: show it as it is now.
+        s = sameTeamCard(a.id, ctx);
+      }
       return `${describe(s)}\n\nBrief:\n${s.brief}${s.summary ? `\n\nSenaste svar:\n${s.summary}` : ''}`;
     },
   },
