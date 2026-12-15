@@ -1,4 +1,5 @@
 import { providerFor, providerForPr, type OwnPr, type PrFeedback } from './git.ts';
+import { onPrRefresh, setPrLive } from './pr-status.ts';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DATA_DIR } from './config.ts';
@@ -163,18 +164,26 @@ function flush(parentId: number) {
 /** Cards whose PR conflicts and whose agent was told once; cleared when the host says it merges again. */
 const conflicted = new Set<number>();
 
-/**
- * Asks GitHub or Azure DevOps where one card's PR is, and settles the card: merged is done,
- * closed failed, and a conflict sends the owning agent to resolve it.
- */
-async function settlePr(s: Subtask): Promise<string> {
+/** Asks GitHub or Azure DevOps where one card's PR is, and keeps the answer for the board. */
+async function readPr(s: Subtask) {
   const team = getTeam(s.team);
   if (!team || !s.prUrl) throw new Error('kortet har ingen PR');
   // The repo the card worked in, on GitHub or Azure DevOps, as the team's account.
   const repo = repoFor(team, team.roles.find((r) => r.id === s.agent), s);
   const host = await providerForPr(s.prUrl, repo.path);
   if (!host) throw new Error('repot har ingen GitHub- eller Azure DevOps-remote');
-  const { state, mergeable, review } = await host.prState(s.prUrl, repo.path, { account: team.account, azureConfigDir: team.azureConfigDir });
+  const pr = await host.prState(s.prUrl, repo.path, { account: team.account, azureConfigDir: team.azureConfigDir });
+  setPrLive(s.prUrl, { ...pr, review: { ...pr.review, who: pr.review.who.map((w) => personFor(team, w)) } });
+  return { team, repo, pr };
+}
+
+/**
+ * Asks GitHub or Azure DevOps where one card's PR is, and settles the card: merged is done,
+ * closed failed, and a conflict sends the owning agent to resolve it.
+ */
+async function settlePr(s: Subtask): Promise<string> {
+  const { team, repo, pr } = await readPr(s);
+  const { state, mergeable, review } = pr;
   if (state === 'OPEN') noteReview(s, team, review);
   if (state === 'OPEN' && mergeable === 'CONFLICTING') {
     if (!conflicted.has(s.id)) {
@@ -230,17 +239,27 @@ const names = (list: string[]) => (list.length < 2 ? list.join('') : `${list.sli
  * do; once it is approved the owner hears it is ready, once.
  */
 function noteReview(s: Subtask, team: Team, raw: PrReview) {
-  const review: PrReview = { state: raw.state, who: raw.who.map((w) => personFor(team, w)) };
+  const review: PrReview = { state: raw.state, who: raw.who.map((w) => personFor(team, w)), ...(raw.draft ? { draft: true } : {}) };
   const before = s.review;
-  if (before && before.state === review.state && before.who.join() === review.who.join()) return;
+  if (before && before.state === review.state && before.who.join() === review.who.join() && Boolean(before.draft) === Boolean(review.draft)) return;
   bus.emit({ type: 'subtask', subtask: updateSubtask(s.id, { review }) });
   // Several cards can share a PR (the author's and a tester's): the first tells.
   const first = !listSubtasks().some((o) => o.id < s.id && o.status === 'pr-open' && o.prUrl === s.prUrl);
   if (!first) return;
   const pr = `PR #${s.prNumber}`;
+  // A draft is the author's, not ready for anyone: say so once, and nothing about approvals until it is.
+  if (review.draft) {
+    if (!before?.draft) {
+      bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} är ett utkast och mergas inte än.`) });
+      // Back to draft after an approval: the "kan mergas" notice no longer holds.
+      closeNoticesWhere((urls, n) => urls.length === 1 && urls[0] === s.prUrl && /kan mergas/.test(n.text));
+    }
+    return;
+  }
   if (review.state === 'waiting') {
     bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} väntar på godkännande${review.who.length ? ` från ${names(review.who)}` : ''}.`) });
-  } else if (review.state === 'approved' && before?.state && before.state !== 'approved' && before.state !== 'none') {
+  } else if (review.state === 'approved' && before?.state && (before.draft || (before.state !== 'approved' && before.state !== 'none'))) {
+    // Also when a PR approved as a draft is marked ready: that is when it can be merged.
     bus.emit({ type: 'event', event: addEvent(s.id, 'status', `${pr} är godkänd${review.who.length ? ` av ${names(review.who)}` : ''}. Redo att merga.`) });
     const notice = addNotice(team.id, s.id, `${pr} är godkänd${review.who.length ? ` av ${names(review.who)}` : ''} och kan mergas: ${s.prUrl}`);
     bus.emit({ type: 'notice', notice });
@@ -249,12 +268,34 @@ function noteReview(s: Subtask, team: Team, raw: PrReview) {
   }
 }
 
+let checkingPrs = false;
+
+/** Every open PR's state, so the board and the lead see it as it is. */
 async function checkPrs() {
-  for (const s of listSubtasks()) {
-    if (s.status !== 'pr-open' || !s.prUrl || isRunning(s.id)) continue;
-    // gh offline or rate limited: try again next round.
-    await settlePr(s).catch(() => undefined);
+  // A slow round (az takes seconds a call) must not start the next on top of it.
+  if (checkingPrs) return;
+  checkingPrs = true;
+  try {
+    const asked = new Set<string>();
+    for (const s of listSubtasks()) {
+      if (!s.prUrl || s.status === 'done' || s.status === 'failed') continue;
+      // Several cards can share a PR: once per round is enough to read it, but each idle card is settled.
+      // A card whose agent is at work on its PR is 'running', not 'pr-open': its PR is still read.
+      if (isRunning(s.id)) {
+        if (!asked.has(s.prUrl)) await readPr(s).catch(() => undefined);
+      } else if (s.status === 'pr-open') {
+        // gh offline or rate limited: try again next round.
+        await settlePr(s).catch(() => undefined);
+      }
+      asked.add(s.prUrl);
+    }
+  } finally {
+    checkingPrs = false;
   }
+}
+
+/** Reviewers' comments, and the tidying that goes with PRs moving: less often than their state. */
+async function checkPrUpkeep() {
   await checkFeedback().catch(() => undefined);
   closeIdleWatchers();
   closeSettledNotices();
@@ -796,10 +837,17 @@ export function startWatching(onCardCreated: () => void = () => {}) {
       if (plan) bus.emit({ type: 'plan', plan: updatePlan(plan.id, { status: 'done' }) });
     }
   });
-  setInterval(() => void checkPrs(), 3 * 60 * 1000);
+  setInterval(() => void checkPrs(), 60 * 1000);
+  setInterval(() => void checkPrUpkeep(), 3 * 60 * 1000);
   setInterval(standup, 30 * 60 * 1000);
   setInterval(() => void checkReviewRequests(), 10 * 60 * 1000);
   setInterval(() => void checkOwnPrs(), 3 * 60 * 1000);
-  void checkPrs();
+  void checkPrs().then(checkPrUpkeep);
+  onPrRefresh(async (prUrl) => {
+    const cards = listSubtasks().filter((s) => s.prUrl === prUrl);
+    const idle = cards.find((s) => s.status === 'pr-open' && !isRunning(s.id));
+    if (idle) await settlePr(idle);
+    else if (cards[0]) await readPr(cards[0]);
+  });
   void checkReviewRequests().then(checkOwnPrs);
 }

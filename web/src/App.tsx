@@ -1,7 +1,7 @@
 import { ConsultantDesk, ConsultantFaces, ConsultantPanel } from './consultants.tsx';
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { DevAppButtons } from './devapps.tsx';
-import { awaitsReview, calledOr, withLead, nameOf, reviewText, post, put, useBoard, type Account, type Board, type Notice, type OwnPr, type Plan, type PlanStatus, type Role, type Subtask, type Team, type Usage } from './api.ts';
+import { awaitsReview, isDraftPr, notMergeable, calledOr, withLead, nameOf, reviewText, post, put, useBoard, type Account, type Board, type Notice, type OwnPr, type Plan, type PlanStatus, type Role, type Subtask, type Team, type Usage } from './api.ts';
 import { Markdown } from './markdown.tsx';
 import { Linked, linkify } from './links.tsx';
 import { lineSettled } from '../../server/notice-refs.ts';
@@ -409,8 +409,10 @@ function Inbox({ board }: { board: TeamBoard }) {
   const waiting = board.subtasks.filter((s) => s.status === 'needs-you' && !withLead(s));
   const prs = openPrs(board);
   // A PR waiting for someone else's approval is not the owner's to merge yet.
-  const merges = prs.filter((s) => !awaitsReview(s));
+  const merges = prs.filter((s) => !notMergeable(s));
   const reviewing = prs.filter(awaitsReview);
+  // Still drafts: the author's, not ready to merge or review.
+  const drafts = prs.filter(isDraftPr);
   // The owner's own PRs that no card holds: the same, without a card to link.
   const mine = board.ownPrs[board.team.id] ?? [];
   const blocked = (p: OwnPr) => p.review.state === 'waiting' || p.review.state === 'changes';
@@ -468,6 +470,20 @@ function Inbox({ board }: { board: TeamBoard }) {
       {reviewing.length + myWaits.length > 0 && <p className="inbox-sub">Väntar på granskning</p>}
       {myWaits.map((p) => ownRow(p, true))}
       {reviewing.map((s) => (
+        <div key={s.id} className="inbox-item inbox-merge inbox-reviewing">
+          <span className="inbox-merge-main">
+            <span>
+              <a href={s.prUrl ?? `#/${board.team.id}/office/card/${s.id}`} target="_blank" rel="noreferrer">
+                PR #{s.prNumber}
+              </a>{' '}
+              · <a href={`#/${board.team.id}/office/card/${s.id}`}>{nameOf(roles.get(s.agent)) ?? s.agent} #{s.id}</a> · <span title={reviewText(s)}>{reviewText(s, { short: true })}</span>
+            </span>
+            <span className="inbox-text">{s.brief.split('\n')[0].slice(0, 140)}</span>
+          </span>
+        </div>
+      ))}
+      {drafts.length > 0 && <p className="inbox-sub">Utkast</p>}
+      {drafts.map((s) => (
         <div key={s.id} className="inbox-item inbox-merge inbox-reviewing">
           <span className="inbox-merge-main">
             <span>
@@ -1192,7 +1208,7 @@ export function App() {
     board.subtasks.filter((s) => (!id || s.team === id) && s.status === 'needs-you' && !withLead(s)).length +
     board.approvals.filter((a) => !id || a.team === id).length +
     // Each open PR once, however many cards share it; one waiting for someone else's approval is not yet.
-    new Set(board.subtasks.filter((s) => (!id || s.team === id) && s.status === 'pr-open' && !awaitsReview(s) && s.prNumber != null).map((s) => `${s.team}#${s.prNumber}`)).size +
+    new Set(board.subtasks.filter((s) => (!id || s.team === id) && s.status === 'pr-open' && !notMergeable(s) && s.prNumber != null).map((s) => `${s.team}#${s.prNumber}`)).size +
     Object.entries(board.ownPrs)
       .filter(([t]) => !id || t === id)
       .flatMap(([, list]) => list)

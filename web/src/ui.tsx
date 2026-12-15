@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Reac
 import { Linked } from './links.tsx';
 import { Lightbox } from './gallery.tsx';
 import { When } from './when.tsx';
-import { avatarUrl, awaitsReview, nameOf, withLead, post, reviewText, type AgentEvent, type Approval, type AskQuestion, type Role, type Subtask, type SubtaskStatus } from './api.ts';
+import { avatarUrl, notMergeable, nameOf, withLead, post, reviewText, type AgentEvent, type Approval, type AskQuestion, type Role, type Subtask, type SubtaskStatus } from './api.ts';
 
 export const STATUS_LABEL: Record<SubtaskStatus, string> = {
   queued: 'I kö',
@@ -36,7 +36,7 @@ export function shownStatus(card: Subtask, all: Subtask[]): Shown {
 
 /** `idle`: a watcher with nothing open under it, which holds nothing up. */
 function settle(card: Subtask, all: Subtask[]): Shown | 'idle' {
-  if (awaitsReview(card)) return 'review-wait';
+  if (notMergeable(card)) return 'review-wait';
   if (withLead(card)) return 'lead-wait';
   if (card.status !== 'watching') return card.status;
   const open = all
@@ -157,7 +157,7 @@ export function CardRow({
         {subtask.dependsOn.length > 0 && subtask.status === 'queued' && (
           <span className="num">väntar på {subtask.dependsOn.map((d) => `#${d}`).join(' ')}</span>
         )}
-        {awaitsReview(subtask) ? (
+        {notMergeable(subtask) ? (
           <span className="badge badge-review-wait" title={reviewText(subtask)}>
             {reviewText(subtask, { short: true })}
           </span>

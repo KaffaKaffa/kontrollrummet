@@ -31,6 +31,7 @@ import { appendNote, findRole, getTeam, repoFor, who, whoIn, type Role, type Rol
 import { sleepVm, vmFor, wakeVm } from './vms.ts';
 import { configure, economyEnabled, economyView, isEconomist, record, runSources, saveReport } from './economy.ts';
 import { suggestInfra } from './infra.ts';
+import { describePr, freshPr } from './pr-status.ts';
 
 /**
  * The control room's own MCP server. Every agent process gets a token for its
@@ -458,6 +459,8 @@ function describe(s: Subtask): string {
   const parts = [`#${s.id} ${whoIn(s.team, s.agent)} [${s.status}]`, s.brief.split('\n')[0].slice(0, 140)];
   if (s.dependsOn.length) parts.push(`väntar på ${s.dependsOn.map((d) => `#${d}`).join(', ')}`);
   if (s.prUrl) parts.push(s.prUrl);
+  // Where the PR stands now, from the host: not what anyone remembers from earlier.
+  if (s.prUrl && s.status !== 'done' && s.status !== 'failed') parts.push(describePr(s.prUrl));
   if (s.note) parts.push(`notis: ${s.note.slice(0, 200)}`);
   return parts.join(' · ');
 }
@@ -675,10 +678,16 @@ const TOOLS: Tool[] = [
   {
     name: 'list_board',
     kinds: ['lead', 'bug'],
-    description: 'Teamets board: alla kort som inte är klara, plus de senast klara. Använd det för att se läget innan du planerar eller följer upp.',
+    description:
+      'Teamets board: alla kort som inte är klara, plus de senast klara. Varje öppen PR har sitt PR-läge från GitHub eller Azure DevOps (utkast, konflikter, granskning, olösta trådar, CI) och när det kollades. Använd det för att se läget innan du planerar, följer upp eller uttalar dig om en PR.',
     inputSchema: { type: 'object', properties: { include_done: { type: 'boolean' } } },
-    run: (a, ctx) => {
-      const cards = listSubtasks().filter((s) => s.team === ctx.team.id && (a.include_done || s.status !== 'done'));
+    run: async (a, ctx) => {
+      const mine = () => listSubtasks().filter((s) => s.team === ctx.team.id);
+      // The watcher reads every open PR each minute; only one it has missed is asked again here.
+      const open = [...new Set(mine().filter((s) => s.prUrl && s.status !== 'done' && s.status !== 'failed').map((s) => s.prUrl!))];
+      await Promise.all(open.map((url) => freshPr(url, 3 * 60_000)));
+      // Read after the refresh: settling a PR can have moved its card to done.
+      const cards = mine().filter((s) => a.include_done || s.status !== 'done');
       const tasks = new Map(listTasks().map((t) => [t.id, t]));
       if (!cards.length) return 'Boarden är tom.';
       const byTask = new Map<number, Subtask[]>();
@@ -691,10 +700,15 @@ const TOOLS: Tool[] = [
   {
     name: 'get_subtask',
     kinds: 'all',
-    description: 'Läs ett kort i teamet: brief, status, PR och senaste rapport.',
+    description: 'Läs ett kort i teamet: brief, status, PR och senaste rapport. Har kortet en öppen PR hämtas dess läge från GitHub eller Azure DevOps just då.',
     inputSchema: { type: 'object', properties: { id: { type: 'number' } }, required: ['id'] },
-    run: (a, ctx) => {
-      const s = sameTeamCard(a.id, ctx);
+    run: async (a, ctx) => {
+      let s = sameTeamCard(a.id, ctx);
+      if (s.prUrl && s.status !== 'done' && s.status !== 'failed') {
+        await freshPr(s.prUrl);
+        // Settling the PR can have changed the card: show it as it is now.
+        s = sameTeamCard(a.id, ctx);
+      }
       return `${describe(s)}\n\nBrief:\n${s.brief}${s.summary ? `\n\nSenaste svar:\n${s.summary}` : ''}`;
     },
   },

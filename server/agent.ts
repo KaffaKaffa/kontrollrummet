@@ -31,7 +31,11 @@ const HANDS_OFF = ['Edit', 'Write', 'NotebookEdit', 'Task', 'Agent'];
 
 const PLANNER_RULE = `## Du delar ut, du gör inte
 
-Du gör aldrig själva jobbet, inte ens när det verkar litet eller snabbare. Varje del som ska göras blir ett kort med create_subtask, till den agent som äger det. Sedan avslutar du med report status watching. Du väcks med ett meddelande när dina kort rör sig. Rapportera status done först när alla dina kort är klara.`;
+Du gör aldrig själva jobbet, inte ens när det verkar litet eller snabbare. Varje del som ska göras blir ett kort med create_subtask, till den agent som äger det. Sedan avslutar du med report status watching. Du väcks med ett meddelande när dina kort rör sig. Rapportera status done först när alla dina kort är klara.
+
+## PR-läget står på kortet
+
+Varje öppen PR har ett PR-läge på boarden (list_board, get_subtask): utkast, mergekonflikter, granskning, olösta trådar och CI, hämtat från GitHub eller Azure DevOps och med när det kollades. get_subtask hämtar det på nytt. Läs det där varje gång innan du uttalar dig om en PR eller ber {{owner}} merga den. Gå aldrig på vad du minns från tidigare i samtalet eller vad en agent rapporterat: PR:er mergas och ändras mellan varven. Be bara om merge när PR:en inte är utkast, saknar konflikter, har noll olösta trådar och alla kontroller är gröna.`;
 
 /**
  * A card woken with a conversation bigger than this starts a new session with
