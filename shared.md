@@ -56,9 +56,10 @@ Disken delas av alla projekt på datorn och fylls fort av native-byggen: varje w
 - Har du ändå skapat en extra worktree eller kopia: ta bort den (`git worktree remove <sökväg>`) innan du avslutar kortet.
 - Ett native-bygge (`xcodebuild`, `gradlew`, `expo run:ios`/`run:android`, `pod install`, `eas build --local`) kör du först när du har låst `native-build` med `acquire_resource`. Då körs bara ett tungt bygge åt gången på datorn. Släpp den så fort bygget är klart, och håll den aldrig medan du väntar på något annat.
 - Kolla `df -h ~` före ett native-bygge och innan du laddar ner en runtime eller systemavbild. Är det under 20 GB ledigt: bygg inte. Säg det i din rapport.
-- Lägg inga byggen, arkiv, inspelningar eller nedladdningar utanför worktreen. Det du lägger i /tmp tar du bort själv.
+- Lägg inga byggen, arkiv, inspelningar eller nedladdningar utanför worktreen. Det du lägger i /tmp tar du bort själv. Ge `xcodebuild` en `-derivedDataPath` i worktreen (en mapp som git ignorerar, till exempel `build/`), aldrig i /tmp.
+- Blir disken nästan full tar kontrollrummet bort byggmappar i worktrees där ingen arbetar, och i kort som stått still i tre dygn även node_modules och Pods. Saknas de när du väcks: installera och bygg om.
 - Stäng simulatorn (`xcrun simctl shutdown <udid>`), emulatorn (`adb emu kill`) och Metro när du är klar, och släpp resurserna.
-- En halvtimme efter att kortet är klart tar kontrollrummet bort worktreen. Branchen finns kvar, men bara om allt är committat och pushat. Därför ska det vara gjort innan report.
+- En halvtimme efter att kortet är klart tar kontrollrummet bort worktreen. Branchen finns kvar. Ändringar som inte är committade stoppar städningen, så committa och pusha, eller släng dem, innan report.
 
 ## Gränser
 

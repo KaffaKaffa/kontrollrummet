@@ -1,27 +1,29 @@
-import { existsSync, readdirSync, rmSync, statfsSync } from 'node:fs';
+import { execFile, IS_WINDOWS } from './proc.ts';
+import { existsSync, statfsSync } from 'node:fs';
+import { readdir, rm, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { promisify } from 'node:util';
 import { bus } from './bus.ts';
-import { addEvent, addNotice, listSubtasks, type Subtask } from './db.ts';
+import { APP_ROOT } from './config.ts';
+import { addConvEvent, addNotice, listConversations, listSubtasks, updateConversation, type Subtask } from './db.ts';
 import { isRunning } from './agent.ts';
 import { loadTeams } from './roles.ts';
-import { allProcesses } from './strays.ts';
-import { isCardWorktree, removeWorktree } from './worktree.ts';
-import { IS_WINDOWS } from './proc.ts';
+import { allProcesses, inside } from './strays.ts';
+import { isCardWorktree, removeWorktree, withWorktreeLock } from './worktree.ts';
+
+const run = promisify(execFile);
 
 /**
  * The disk fills fast when native apps are built in a worktree per card: each
  * one gets its own node_modules, Pods and iOS/Android builds, gigabytes apiece.
- * This keeps it in check without anyone remembering to:
- * - a settled card's worktree goes once it has been quiet a while (at start and
- *   every so often, not only on a timer a restart would lose);
- * - a card worktree no card knows of goes too;
- * - when the disk runs low, the build folders of cards not running are thrown
- *   away (they are rebuilt on the next build), and Xcode's DerivedData when no
- *   build runs;
+ * A done card's worktree goes in the PR round (tidyWorktrees in watch.ts). This
+ * takes the rest, without anyone remembering to:
+ * - card worktrees no card knows of, Xcode builds left in /tmp, and Gudfadern's
+ *   worktrees whose branch is merged;
+ * - when the disk runs low, the build folders of cards not running (made again
+ *   on the next build), and Xcode's DerivedData when no build runs;
  * - when it is still too low, no new card starts until there is room.
- * `git worktree remove` refuses when anything in it is changed or untracked,
- * so nothing that is not in git or rebuilt on its own is ever thrown away.
  */
 
 const GB = 1024 ** 3;
@@ -29,8 +31,15 @@ const GB = 1024 ** 3;
 const LOW_GB = Number(process.env.CONTROL_ROOM_DISK_LOW_GB ?? 30);
 /** Below this, no new card starts. */
 const STOP_GB = Number(process.env.CONTROL_ROOM_DISK_STOP_GB ?? 15);
-/** A settled card keeps its worktree this long, in case the owner has a last word for it. */
-const QUIET_MS = 30 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+/** A worktree no card knows of is left alone this long: it may be brand new. */
+const ORPHAN_MS = 2 * HOUR;
+/** A build in /tmp untouched this long is left behind. */
+const TMP_MS = 12 * HOUR;
+/** An open card still for this long gives up node_modules and Pods too when the disk is low. */
+const STILL_MS = 72 * HOUR;
+/** A merged Gudfadern worktree is kept this long after the last sign of life. */
+const MERGED_MS = 7 * 24 * HOUR;
 
 const settled = (s: Subtask) => s.status === 'done' || s.status === 'failed';
 
@@ -53,80 +62,114 @@ export function diskFull(): boolean {
   return true;
 }
 
-/** Removes a worktree no one needs any more; tells the card when it was one. */
-async function tidy(path: string, card?: Subtask): Promise<boolean> {
-  const removed = await removeWorktree(path);
-  if (removed && card)
-    bus.emit({
-      type: 'event',
-      event: addEvent(card.id, 'system', `Worktreen är borttagen för att spara plats. Branchen ${card.branch ?? ''} finns kvar och worktreen görs om om kortet väcks.`),
-    });
-  return removed;
-}
-
-/** Worktrees of settled cards, quiet long enough, that no other open card works in. */
-async function tidySettled(all: Subtask[]) {
-  const open = new Set(all.filter((s) => !settled(s) && s.worktree).map((s) => s.worktree));
-  const now = Date.now();
-  for (const s of all) {
-    if (!s.worktree || !settled(s) || isRunning(s.id) || open.has(s.worktree)) continue;
-    if (!isCardWorktree(s.worktree) || !existsSync(s.worktree)) continue;
-    if (now - Date.parse(s.updatedAt) < QUIET_MS) continue;
-    await tidy(s.worktree, s);
+/**
+ * Card worktrees in the teams' repos that no card points to (a card deleted, or
+ * handed to another agent). One whose card, by the folder's name, is still open
+ * stays, as does a fresh one: its card may not know of it yet.
+ */
+async function tidyOrphans() {
+  for (const path of await cardTrees()) {
+    const id = Number(/^cr-(\d+)-/.exec(basename(path))?.[1]);
+    const idle = () => !listSubtasks().some((s) => s.worktree === path || (s.id === id && !settled(s)));
+    if (!idle() || (await ageMs(path)) < ORPHAN_MS || (await busyFolder(path))) continue;
+    await removeWorktree(path, idle);
   }
 }
 
-/** Card worktrees in the teams' repos that no card on the board points to (a card deleted, a lost database). */
-async function tidyOrphans(all: Subtask[]) {
-  const known = new Set(all.map((s) => s.worktree).filter(Boolean));
+/** Every card worktree in the teams' repos. */
+async function cardTrees(): Promise<string[]> {
+  const out = new Set<string>();
   for (const team of loadTeams())
     for (const repo of team.repos) {
       const dir = join(repo.path, '.claude/worktrees');
-      if (!existsSync(dir)) continue;
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name);
-        if (isCardWorktree(path) && !known.has(path)) await tidy(path);
-      }
+      for (const name of await readdir(dir).catch(() => [] as string[])) if (isCardWorktree(join(dir, name))) out.add(join(dir, name));
     }
+  return [...out];
 }
 
-/** Build output that is made again on the next build. Relative to an app folder. */
-const BUILD_DIRS = ['ios/build', 'android/build', 'android/app/build', 'android/.cxx', 'android/app/.cxx', '.expo'];
+const ageMs = async (path: string) => Date.now() - ((await stat(path).catch(() => undefined))?.mtimeMs ?? Date.now());
+const busyFolder = async (path: string) => (await allProcesses()).some((p) => inside(p.cwd, path));
 
-/** App folders of a worktree: its root and the folders right under it (a monorepo's native/, mobile/). */
-function appFolders(root: string): string[] {
-  const out = [root];
-  try {
-    for (const e of readdirSync(root, { withFileTypes: true })) if (e.isDirectory() && !e.name.startsWith('.') && e.name !== 'node_modules') out.push(join(root, e.name));
-  } catch {
-    // Gone meanwhile.
-  }
-  return out;
+/** Build output that is made again on the next build. */
+const BUILD_DIRS = new Set(['bin', 'obj', 'build', '.cxx', '.gradle', '.expo', '.next', 'DerivedData']);
+/** Downloads that an install brings back: only from cards that have been still for days. */
+const INSTALL_DIRS = new Set(['node_modules', 'Pods']);
+
+/**
+ * Throws away build folders in card worktrees where nothing runs. Only folders
+ * git ignores as a whole: a tracked or merely new `build/` is someone's work.
+ * Under the worktree's lock, so an agent that starts meanwhile waits for it.
+ */
+async function trimBuilds() {
+  for (const path of await cardTrees())
+    await withWorktreeLock(path, async () => {
+      const cards = listSubtasks().filter((s) => s.worktree === path);
+      if (cards.some((s) => isRunning(s.id) || s.status === 'running') || (await busyFolder(path))) return;
+      const still = cards.length > 0 && cards.every((s) => Date.now() - Date.parse(s.updatedAt) > STILL_MS);
+      const { stdout } = await run('git', ['ls-files', '-o', '-i', '--exclude-standard', '--directory', '-z'], { cwd: path, maxBuffer: 32 * 1024 * 1024 });
+      for (const entry of stdout.split('\0')) {
+        // Only folders end in a slash; a link to one does not, and stays.
+        if (!entry.endsWith('/')) continue;
+        const name = basename(entry);
+        if (BUILD_DIRS.has(name) || (still && INSTALL_DIRS.has(name))) await remove(join(path, entry));
+      }
+    }).catch(() => undefined);
 }
 
-/** Throws away build folders in worktrees where nothing runs: no running card and no process inside. */
-async function trimBuilds(all: Subtask[]) {
-  const busy = new Set(all.filter((s) => s.worktree && (isRunning(s.id) || s.status === 'running')).map((s) => s.worktree!));
-  const procs = await allProcesses();
-  const cwds = procs.map((p) => p.cwd);
-  for (const team of loadTeams())
-    for (const repo of team.repos) {
-      const dir = join(repo.path, '.claude/worktrees');
-      if (!existsSync(dir)) continue;
-      for (const name of readdirSync(dir)) {
-        const path = join(dir, name);
-        if (busy.has(path) || cwds.some((c) => c === path || c.startsWith(path + '/'))) continue;
-        for (const app of appFolders(path))
-          for (const b of BUILD_DIRS) {
-            const target = join(app, b);
-            if (existsSync(target)) rmSync(target, { recursive: true, force: true });
-          }
-      }
-    }
-  // Xcode rebuilds DerivedData on its own; only while no build uses it.
+const remove = (path: string) => rm(path, { recursive: true, force: true }).catch(() => undefined);
+
+const xcodeBuilds = async () => (await allProcesses()).some((p) => /^(xcodebuil|XCBBuild|Xcode)/.test(p.command));
+
+/** Xcode makes DerivedData again on its own; thrown away only while no build uses it. */
+async function trimDerivedData() {
   const derived = join(homedir(), 'Library/Developer/Xcode/DerivedData');
-  const building = procs.some((p) => /xcodebuild|XCBBuildService|Xcode/.test(p.command));
-  if (!building && existsSync(derived)) for (const e of readdirSync(derived)) rmSync(join(derived, e), { recursive: true, force: true });
+  if (!existsSync(derived) || (await xcodeBuilds())) return;
+  for (const e of await readdir(derived)) await remove(join(derived, e));
+}
+
+/**
+ * Builds an agent put in /tmp with -derivedDataPath: no worktree holds them, so
+ * they would stay until the next reboot. Known by what Xcode writes in them.
+ */
+async function tidyTmpBuilds() {
+  for (const name of await readdir('/tmp').catch(() => [] as string[])) {
+    const path = join('/tmp', name);
+    if (!existsSync(join(path, 'info.plist')) || !existsSync(join(path, 'Build')) || !existsSync(join(path, 'ModuleCache.noindex'))) continue;
+    const ages = await Promise.all([path, join(path, 'Build'), join(path, 'Logs'), join(path, 'Build/Intermediates.noindex')].map(async (p) => (existsSync(p) ? ageMs(p) : Infinity)));
+    if (Math.min(...ages) < TMP_MS || (await xcodeBuilds())) continue;
+    await remove(path);
+  }
+}
+
+/**
+ * Gudfadern's own worktrees, once their branch is merged into the checkout and
+ * nothing has happened for a week. Without --force: git refuses when a file is
+ * changed or new. The branch stays. Its conversation goes on in the checkout,
+ * in a new session (a session belongs to its folder).
+ */
+async function tidyConversationTrees() {
+  const repos = new Set([APP_ROOT, ...listConversations().flatMap((c) => (c.repo ? [c.repo] : []))]);
+  for (const repo of repos) {
+    if (!existsSync(repo)) continue;
+    const { stdout } = await run('git', ['worktree', 'list', '--porcelain'], { cwd: repo }).catch(() => ({ stdout: '' }));
+    for (const block of stdout.split('\n\n')) {
+      const path = /^worktree (.+)$/m.exec(block)?.[1];
+      const branch = /^branch refs\/heads\/(gudfadern\/.+)$/m.exec(block)?.[1];
+      if (!path || !branch || !path.includes('/.claude/worktrees/') || !existsSync(path)) continue;
+      const mine = () => listConversations().filter((c) => inside(c.cwd, path));
+      const quiet = () => mine().every((c) => c.status !== 'running' && Date.now() - Date.parse(c.updatedAt) > MERGED_MS);
+      if (!quiet() || (await ageMs(path)) < MERGED_MS) continue;
+      const merged = await run('git', ['merge-base', '--is-ancestor', branch, 'HEAD'], { cwd: repo }).then(() => true, () => false);
+      const last = Number((await run('git', ['log', '-1', '--format=%ct', branch], { cwd: repo })).stdout) * 1000;
+      if (!merged || Date.now() - last < MERGED_MS || (await busyFolder(path)) || !quiet()) continue;
+      const gone = await run('git', ['worktree', 'remove', path], { cwd: repo }).then(() => true, () => false);
+      if (!gone) continue;
+      for (const c of mine()) {
+        bus.emit({ type: 'conversation', conversation: updateConversation(c.id, { cwd: repo, repo: null, branch: null, sessionId: null, contextTokens: 0 }) });
+        bus.emit({ type: 'conv-event', event: addConvEvent(c.id, 'system', `Worktreen är borttagen för att spara plats: ${branch} är inmergad. Samtalet fortsätter i ${repo} i en ny session.`) });
+      }
+    }
+  }
 }
 
 let sweeping = false;
@@ -137,10 +180,14 @@ export async function sweepDisk(): Promise<void> {
   sweeping = true;
   lastSweep = Date.now();
   try {
-    const all = listSubtasks();
-    await tidySettled(all);
-    await tidyOrphans(all);
-    if (!IS_WINDOWS && freeGb() < LOW_GB) await trimBuilds(listSubtasks());
+    // Without a list of processes (Windows) there is no telling what is in use.
+    if (!IS_WINDOWS) {
+      const tidy = async (steps: (() => Promise<void>)[]) => {
+        for (const step of steps) await step().catch((err: Error) => console.error('disk:', err.message));
+      };
+      await tidy([tidyOrphans, tidyTmpBuilds, tidyConversationTrees]);
+      if (freeGb() < LOW_GB) await tidy([trimBuilds, trimDerivedData]);
+    }
     const free = freeGb();
     const wasHeld = held;
     held = free < STOP_GB;
