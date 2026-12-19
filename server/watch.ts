@@ -290,7 +290,12 @@ async function tidyWorktrees() {
     const idle = () => !listSubtasks().some((o) => o.worktree === path && (isRunning(o.id) || (o.status !== 'done' && o.status !== 'failed')));
     if (await removeWorktree(path, idle)) {
       bus.emit({ type: 'event', event: addEvent(s.id, 'system', `Worktreen är borttagen för att spara plats. Branchen ${s.branch ?? ''} finns kvar och worktreen görs om om kortet väcks.`) });
-    } else keptWorktrees.add(s.worktree); // changed in git: not tried again until the server restarts
+    } else if (idle() && existsSync(path)) {
+      keptWorktrees.add(path); // changed in git: not tried again until the server restarts
+      // Said once per card, also across restarts: no one else knows the work was never committed.
+      const text = `Worktreen för det klara kortet #${s.id} kan inte städas bort: den har ändringar som inte är committade. Committa eller släng dem: ${path}`;
+      if (!listNotices(5000).some((n) => n.text === text)) bus.emit({ type: 'notice', notice: addNotice(s.team, s.id, text) });
+    }
   }
 }
 
